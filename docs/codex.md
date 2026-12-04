@@ -29,6 +29,10 @@ args = ["mcp"]
 Start Codex from the project directory, where `takk init` ran. Codex then
 lists the `board_*` tools.
 
+To approve calls from this server without per-call prompts, optionally add
+`default_tools_approval_mode = "approve"` under `[mcp_servers.takk]` in that
+same file. See the [Codex MCP configuration reference](https://learn.chatgpt.com/docs/extend/mcp?surface=cli#other-configuration-options).
+
 ## 3. Install the skills
 
 Copy the two skill folders into a Codex skills directory, for example

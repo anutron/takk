@@ -34,15 +34,7 @@ func checkoutPluginReceipt(binDir string) (string, error) {
 	if target != brand.Name {
 		return "", errors.New("invalid quickstart launcher")
 	}
-	claudeDir := os.Getenv("CLAUDE_CONFIG_DIR")
-	if claudeDir == "" {
-		home, err := os.UserHomeDir()
-		if err != nil {
-			return "", err
-		}
-		claudeDir = filepath.Join(home, ".claude")
-	}
-	claudeDir, err = filepath.Abs(claudeDir)
+	claudeDir, err := claudeConfigDir()
 	if err != nil {
 		return "", err
 	}
@@ -66,7 +58,7 @@ func uninstallCheckoutPlugin(ctx context.Context, binDir string, out io.Writer) 
 	receipt := filepath.Join(binDir, pluginReceiptName)
 	raw, err := os.ReadFile(receipt)
 	if errors.Is(err, os.ErrNotExist) {
-		return nil
+		return manageClaudePermission(ctx, true, nil)
 	}
 	if err != nil {
 		return err
@@ -90,6 +82,9 @@ func uninstallCheckoutPlugin(ctx context.Context, binDir string, out io.Writer) 
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("remove the checkout's Claude Code plugin: %w", err)
 		}
+	}
+	if err := manageClaudePermissionIn(ctx, string(raw), true, nil); err != nil {
+		return fmt.Errorf("remove Claude Code board tool permission: %w", err)
 	}
 	if err := os.Remove(receipt); !errors.Is(err, os.ErrNotExist) {
 		return err

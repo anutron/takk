@@ -34,7 +34,7 @@ func main() {
 	}
 
 	switch args[0] {
-	case "serve", "token", "decide", "mcp", "init", "quickstart", "start", "status", "stop", "service", "uninstall", "demo":
+	case "serve", "token", "decide", "mcp", "init", "quickstart", "start", "status", "stop", "service", "uninstall", "demo", "claude-permissions":
 		if err := run(args); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -54,6 +54,8 @@ func run(args []string) error {
 	switch args[0] {
 	case "quickstart":
 		return quickstartCommand(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr)
+	case "claude-permissions":
+		return claudePermissionCommand(ctx, args[1:])
 	case "start", "status", "stop":
 		return lifecycleCommand(ctx, args[0], args[1:], os.Stdout, os.Stderr)
 	case "service":
@@ -121,6 +123,7 @@ func printHelp() {
 	fmt.Println("  token     Manage local credentials with create, list or revoke")
 	fmt.Println("  decide    Print a one-time URL for reviewing one or more boards")
 	fmt.Println("  mcp       Proxy MCP over stdio to the running board service")
+	fmt.Println("  claude-permissions  Allow or decline the Claude Code board MCP tools")
 	fmt.Println("  --help     Show usage")
 	fmt.Println("  --version  Print the version")
 }

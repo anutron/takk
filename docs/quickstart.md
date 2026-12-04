@@ -5,7 +5,13 @@
 With the board plugin enabled, run its quickstart skill (`/takk:quickstart`).
 It uses the CLI on PATH, builds it from a local checkout, or installs the
 latest version with Go. It registers the current project and a local reviewer,
-starts the service, and opens Decide without asking setup questions.
+starts the service, and opens Decide.
+
+Quickstart offers a one-time approval for the board MCP tools in Claude
+Code. The same offer appears when a terminal checkout installs the plugin
+with `./quickstart.sh --install-plugin`. Accepting adds
+`mcp__plugin_takk_takk__*` to your Claude Code user allow rules. Checkout
+uninstall removes the rule if quickstart added it.
 
 Open **Getting started** and choose **Yes** or **Hell yes** to set your
 preferences. You can defer the invitation and keep using the defaults.
