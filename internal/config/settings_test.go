@@ -77,3 +77,41 @@ value = 'unchanged'
 		}
 	}
 }
+
+func TestThemeSettingsRoundTrip(t *testing.T) {
+	t.Setenv("TAKK_CONFIG", "")
+	cfg := Defaults(t.TempDir())
+	if cfg.Theme != "prism" {
+		t.Fatalf("default theme = %q", cfg.Theme)
+	}
+	var theme SettingField
+	for _, field := range SettingFields(cfg, cfg) {
+		if field.Key == "theme" {
+			theme = field
+		}
+	}
+	if theme.Type != "choice" || theme.Default != "prism" || theme.RequiresRestart || len(theme.Options) != 9 {
+		t.Fatalf("theme descriptor: %+v", theme)
+	}
+	for _, option := range theme.Options {
+		raw, err := json.Marshal(option.Value)
+		if err != nil {
+			t.Fatal(err)
+		}
+		next, changes, err := ChangeSettings(cfg, map[string]json.RawMessage{"theme": raw})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := SaveSettings(cfg.ConfigPath(), changes); err != nil {
+			t.Fatal(err)
+		}
+		saved, err := LoadSaved(cfg.DataDir, cfg.ConfigPath())
+		if err != nil || saved.Theme != option.Value || LiveSettings(cfg, next).Theme != option.Value {
+			t.Fatalf("round trip %q: %+v, %v", option.Value, saved, err)
+		}
+		cfg = saved
+	}
+	if _, _, err := ChangeSettings(cfg, map[string]json.RawMessage{"theme": json.RawMessage(`"unknown"`)}); err == nil {
+		t.Fatal("accepted an unknown theme")
+	}
+}

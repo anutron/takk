@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/config"
+	"github.com/argus-foundry/takk/internal/theme"
 )
 
 type testSettings struct{ writes int }
@@ -29,7 +31,8 @@ func TestSettingsRequiresOwnerBrowserSession(t *testing.T) {
 	f := setup(t)
 	ctx := t.Context()
 	backend := &testSettings{}
-	MountSettings(f.mux, f.service, "owner", backend)
+	store := theme.Store{DataDir: t.TempDir()}
+	MountSettings(f.mux, f.service, "owner", backend, config.ThemePreference{Store: store})
 	page := f.call(t, "GET", "/decide", http.StatusOK, nil, nil)
 	if !bytes.Contains(page.Body.Bytes(), []byte(`id="settings-link"`)) {
 		t.Fatal("standalone Decide should link to settings")
@@ -49,9 +52,15 @@ func TestSettingsRequiresOwnerBrowserSession(t *testing.T) {
 	}
 	visitor := login("human", board.Bearer(f.human))
 	f.call(t, "GET", path, 403, nil, visitor)
+	custom, err := store.Install("sample", "name = 'Sample'\nextends = 'bookish'\n", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deletePath := path + "/themes/" + custom.ID
+	f.call(t, "DELETE", deletePath, 403, nil, visitor)
 	// This fixture has one setup board. Use a separate fixture for the owner.
 	f = setup(t)
-	MountSettings(f.mux, f.service, "owner", backend)
+	MountSettings(f.mux, f.service, "owner", backend, config.ThemePreference{Store: store})
 	owner := must(f.service.CreateToken(ctx, board.Principal{
 		ID: "owner", Role: board.Human, Grants: board.GrantRead | board.GrantRespond,
 	}, time.Time{}, 0))
@@ -63,6 +72,9 @@ func TestSettingsRequiresOwnerBrowserSession(t *testing.T) {
 		"Cookie": headers["Cookie"], "Origin": "https://different.example", "X-CSRF-Token": headers["X-CSRF-Token"]})
 	f.call(t, "PATCH", path, 400, map[string]bool{"setup.wake": true}, headers)
 	f.call(t, "PATCH", path, 200, update, headers)
+	f.call(t, "DELETE", deletePath, 403, nil, map[string]string{"Cookie": headers["Cookie"], "Origin": origin})
+	f.call(t, "DELETE", deletePath, 204, nil, headers)
+	f.call(t, "DELETE", deletePath, 404, nil, headers)
 	if backend.writes != 1 {
 		t.Fatalf("settings writes = %d", backend.writes)
 	}

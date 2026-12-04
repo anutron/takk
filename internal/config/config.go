@@ -19,6 +19,7 @@ type Config struct {
 	Port                  int       `toml:"port"`
 	Board                 Ownership `toml:"board"`
 	Kinds                 []string  `toml:"kinds"`
+	Theme                 string    `toml:"theme"`
 	EventRetention        int       `toml:"event_retention"`
 	TrustedOrigins        []string  `toml:"trusted_origins"`
 	TrustForwardedHeaders bool      `toml:"trust_forwarded_headers"`
@@ -92,6 +93,7 @@ func LoadSaved(dir, path string) (Config, error) {
 		(os.Getenv(brand.EnvPrefix()+"CONFIG") != "" || !errors.Is(err, os.ErrNotExist)) {
 		return Config{}, fmt.Errorf("could not read configuration from %q", path)
 	}
+	cfg.Theme = ResolveTheme(cfg.Theme)
 	return cfg, nil
 }
 

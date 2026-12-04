@@ -9,10 +9,12 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/argus-foundry/takk/internal/brand"
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 func TestSettingsInChromium(t *testing.T) {
@@ -31,9 +33,13 @@ func TestSettingsInChromium(t *testing.T) {
 	t.Setenv(prefix+"CONFIG", "")
 	t.Setenv(prefix+"LISTEN_ADDRESS", "")
 	t.Setenv(prefix+"PORT", "")
+	desktop := launchOnboardingBrowserFixture(t, root, home, filepath.Join(root, "bin"))
+	phone := launchOnboardingBrowserFixture(t, root, home, filepath.Join(root, "bin"))
+	installBrowserTheme(t, desktop)
+	installBrowserTheme(t, phone)
 	data := map[string]any{
-		"desktop":        launchOnboardingBrowserFixture(t, root, home, filepath.Join(root, "bin")),
-		"phone":          launchOnboardingBrowserFixture(t, root, home, filepath.Join(root, "bin")),
+		"desktop":        desktop,
+		"phone":          phone,
 		"executablePath": os.Getenv(prefix + "E2E_CHROMIUM"),
 		"screenshots":    os.Getenv(prefix + "E2E_SCREENSHOTS"),
 	}
@@ -45,5 +51,62 @@ func TestSettingsInChromium(t *testing.T) {
 	cmd.Stdin = bytes.NewReader(payload)
 	if out, err := cmd.CombinedOutput(); err != nil {
 		t.Fatalf("settings browser checks: %v\n%s", err, out)
+	}
+}
+
+func installBrowserTheme(t *testing.T, fixture onboardingBrowserFixture) {
+	t.Helper()
+	// Scripted agent responding to "Make me a quiet harbor library with
+	// pine-green ink, ivory cards, serif typography, and room to read."
+	const source = `name = "Harbor library"
+extends = "bookish"
+
+[tokens]
+bg = "#e6ede3"
+surface = "#fbf6e9"
+ink = "#20372b"
+ink-2 = "#2f4c3d"
+muted = "#435948"
+faint = "#445748"
+accent = "#285e48"
+accent-ink = "#285e48"
+accent-soft = "#deebe0"
+rail-bg = "#dbe7d8"
+chrome = "#e0eade"
+rail-current-bg = "#caded0"
+body = "serif"
+card-space = "25px 30px"
+r-lg = "9px"
+`
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	prefix := brand.EnvPrefix()
+	command := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMCPCommandProcess$")
+	command.Env = append(os.Environ(),
+		"TEST_MCP_COMMAND=1", prefix+"DATA_DIR="+filepath.Dir(fixture.Config), prefix+"TOKEN="+fixture.Agent,
+		prefix+"PORT="+strconv.Itoa(fixture.Port), prefix+"LISTEN_ADDRESS=127.0.0.1")
+	client := sdk.NewClient(&sdk.Implementation{Name: "theme-browser-fixture"}, nil)
+	session, err := client.Connect(ctx, &sdk.CommandTransport{Command: command}, nil)
+	browserCheck(t, err)
+	defer session.Close()
+	call := func(tool string, input map[string]any) map[string]any {
+		t.Helper()
+		result, err := session.CallTool(ctx, &sdk.CallToolParams{Name: tool, Arguments: input})
+		browserCheck(t, err)
+		if result.IsError {
+			raw, _ := json.Marshal(result.Content)
+			t.Fatalf("%s: %s", tool, raw)
+		}
+		data, err := json.Marshal(result.StructuredContent)
+		browserCheck(t, err)
+		var output map[string]any
+		browserCheck(t, json.Unmarshal(data, &output))
+		return output
+	}
+	if out := call("theme_validate", map[string]any{"toml": source}); out["valid"] != true || out["warnings"] != nil {
+		t.Fatalf("sample theme validation: %+v", out)
+	}
+	if out := call("theme_install", map[string]any{"name": "harbor-library", "toml": source, "activate": true}); out["activated"] != true {
+		t.Fatalf("sample theme installation: %+v", out)
 	}
 }

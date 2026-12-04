@@ -1281,8 +1281,8 @@
     const animate=(node,frames,options)=>{const animation=node.animate(frames,options);animation.id='decide-arrival';return animation;};
     animate(tag,[{transform:'translateY(8px) scale(.9)',opacity:0},{transform:'none',opacity:1}],{duration:340,delay:80,fill:'backwards',easing:springEase});
     animate(card,[{transform:'translateY(16px) scale(.985)',opacity:.5,filter:'saturate(.55)'},{transform:'none',opacity:1,filter:'none'}],{duration:560,easing:motionEase});
-    const halo='0 0 0 1px rgba(167,139,250,.2), 0 0 60px -12px rgba(129,140,248,.7)';
-    animate(card,[{boxShadow:'0 0 0 0 transparent'},{boxShadow:'0 0 0 1px #a78bfa, 0 0 100px -6px #818cf8',offset:.55},{boxShadow:halo}],{duration:900,easing:motionEase});
+    const theme=getComputedStyle(card);
+    animate(card,[{boxShadow:'0 0 0 0 transparent'},{boxShadow:theme.getPropertyValue('--answer-flash'),offset:.55},{boxShadow:theme.getPropertyValue('--focus-shadow')}],{duration:900,easing:motionEase});
     const ring=el('span','handoff-ring'),sweep=el('span','handoff-sweep');card.append(ring,sweep);
     animate(ring,[{transform:'none',opacity:.85},{transform:'scale(1.035,1.06)',opacity:0}],{duration:700,delay:180,fill:'both',easing:'ease-out'}).onfinish=()=>ring.remove();
     animate(sweep,[{left:'0%',opacity:0},{opacity:1,offset:.2},{left:'66%',opacity:0}],{duration:800,delay:80,fill:'both',easing:motionEase}).onfinish=()=>sweep.remove();

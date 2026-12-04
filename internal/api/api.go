@@ -12,6 +12,7 @@ import (
 	"strings"
 
 	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/config"
 )
 
 const prefix = "/api/v1"
@@ -28,12 +29,12 @@ type request struct {
 }
 
 func Mount(mux *http.ServeMux, service *board.Service) {
-	MountWithRootRedirect(mux, service, true)
+	MountWithRootRedirect(mux, service, true, config.ThemePreference{})
 }
 
-func MountWithRootRedirect(mux *http.ServeMux, service *board.Service, redirectRoot bool) {
+func MountWithRootRedirect(mux *http.ServeMux, service *board.Service, redirectRoot bool, appearance config.ThemePreference) {
 	s := server{service}
-	mountDecide(mux)
+	mountDecide(mux, appearance)
 	if redirectRoot {
 		mux.HandleFunc("GET /{$}", redirectToDecide)
 	}

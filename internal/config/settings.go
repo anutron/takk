@@ -124,6 +124,7 @@ const (
 )
 
 var registry = []setting{
+	themeSetting(),
 	withOnboarding(addressSetting(), onboardingSetting{
 		step: "address", question: "Where should your board open?", recommended: "localhost",
 		reason: "It works immediately with no extra setup.",
