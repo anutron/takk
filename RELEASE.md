@@ -19,6 +19,11 @@ Takk releases use annotated semantic version tags, starting with `v0.1.0`, on co
 - Use `GET /api/v1/events/head` or Go `Client.EventsHead` to follow changes from the current event position.
 - Use `order=recent_terminal` with the items endpoint or Go `Client.ListItems` to page through finished items newest first and optionally exclude a kind.
 
+Consumers that support older servers should probe `GET /api/v1/events/head`
+with their normal event authentication before requesting `order=recent_terminal`.
+Pre-v0.5.0 servers return HTTP 404 for the head endpoint and silently use the
+default item order if sent the new order parameter.
+
 ## Host the service
 
 Call `embed.New` with the host's data directory and board settings. Pass the returned server as the `http.Server` handler. Stop serving requests before calling its `Close` method.

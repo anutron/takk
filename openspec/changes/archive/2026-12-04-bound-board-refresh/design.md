@@ -22,4 +22,4 @@ Event writes already update a durable per-board head in the write transaction. I
 ## Risks / Trade-offs
 
 - Capture the event head before collecting snapshots so writes after the head are available from the feed even if a snapshot also observes them.
-- Terminal history pagination reflects the data visible at each request. A later finish may sort ahead of an existing cursor and appear after the next refresh.
+- Terminal history pagination reflects the data visible at each request. A later finish may sort ahead of an existing cursor and appear after the next refresh. A backward clock step can place a newly finished item below an issued cursor.

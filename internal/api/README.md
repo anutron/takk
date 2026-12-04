@@ -50,7 +50,10 @@ With `order=recent_terminal`, the list includes only finished items, ordered
 by their terminal transition's `updated_at` descending and then by ID
 descending. Use `kind` for a single kind or `exclude_kind` to omit one. Keep
 the board and filters the same and pass the opaque `next_page_cursor` as
-`page_cursor` to advance while present. This order uses the same limits
+`page_cursor` to advance while present. Reusing a cursor with another board
+or a different `kind`, `exclude_kind`, or `state` returns HTTP 400. A `state`
+filter applies after the index seek and can scan the whole finished history
+when matches are sparse. This order uses the same limits
 and board authorization as the default list. It ignores `include_closed`
 and `include_deferred`, omits board counts, and rejects a nonzero `after_id`.
 The response's `cursor` is still the board's event cursor.

@@ -71,8 +71,9 @@ func (c *Client) PublishKind(ctx context.Context, input Kind) (Kind, error) {
 }
 
 // ListItems lists items in ascending ID order by default. With OrderRecentTerminal,
-// pass NextPageCursor back as PageCursor to advance. Counts are unavailable in
-// that order. Cursor always refers to the board's event stream.
+// pass NextPageCursor back as PageCursor with the same board, Kind, ExcludeKind,
+// and State to advance. Counts are unavailable in that order. Cursor always
+// refers to the board's event stream.
 func (c *Client) ListItems(ctx context.Context, id int64, filter ListFilter) (Snapshot, error) {
 	q := make(url.Values)
 	setString(q, "kind", filter.Kind)

@@ -204,8 +204,20 @@ func TestRecentTerminalPagination(t *testing.T) {
 	if second.NextPageCursor != "" {
 		t.Fatalf("exact final page produced a cursor: %+v", second)
 	}
-	_, err := admin.ListItems(ctx, other.ID, filter)
 	var apiError *client.Error
+	for _, changes := range []func(*client.ListFilter){
+		func(f *client.ListFilter) { f.Kind = "fyi" },
+		func(f *client.ListFilter) { f.ExcludeKind = "" },
+		func(f *client.ListFilter) { f.State = "resolved" },
+	} {
+		changed := filter
+		changes(&changed)
+		_, err := admin.ListItems(ctx, board.ID, changed)
+		if !errors.As(err, &apiError) || apiError.StatusCode != http.StatusBadRequest {
+			t.Fatalf("changed filters %+v accepted the cursor: %v", changed, err)
+		}
+	}
+	_, err := admin.ListItems(ctx, other.ID, filter)
 	if !errors.As(err, &apiError) || apiError.StatusCode != http.StatusBadRequest {
 		t.Fatalf("another board accepted the cursor: %v", err)
 	}

@@ -66,6 +66,15 @@ func TestIntegrationScopesAndRestrictedJSON(t *testing.T) {
 		t.Fatalf("cross-board head included an out-of-scope board: %v, want %q", head, more.Cursor)
 	}
 	f.call(t, "GET", fmt.Sprintf("/api/v1/events/head?board_id=%d", private.ID), 403, nil, integration)
+	unassigned := must(f.service.CreateToken(t.Context(), board.Principal{
+		ID: "unassigned", Role: board.Integration, Grants: board.GrantRead,
+	}, time.Time{}, 0))
+	unassignedAuth := bearer(unassigned.Secret)
+	emptyHead := decode[map[string]string](t, f.call(t, "GET", "/api/v1/events/head", 200, nil, unassignedAuth).Body)
+	emptyStream := decode[board.EventPage](t, f.call(t, "GET", "/api/v1/events", 200, nil, unassignedAuth).Body)
+	if emptyHead["cursor"] == "" || emptyHead["cursor"] != emptyStream.Cursor || len(emptyStream.Events) != 0 || emptyStream.Resnapshot {
+		t.Fatalf("head with no accessible boards = %v, stream = %+v", emptyHead, emptyStream)
+	}
 	firstItems := fmt.Sprintf("/api/v1/boards/%d/items", first.ID)
 	history := decode[map[string]json.RawMessage](t, f.call(t, "GET", firstItems+"?order=recent_terminal", 200, nil, integration).Body)
 	if len(history) != 2 || history["cursor"] == nil || history["items"] == nil {
