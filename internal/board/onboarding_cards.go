@@ -30,7 +30,7 @@ func setupCard(step string, p SetupPreferences) PostInput {
 			current = "Sexy domain"
 		}
 		return setupDecision("Where should your board open?",
-			"Choose the address you’ll use to open the board. Current default: **"+current+"**.",
+			"Choose the address you’ll use to open the board. Current default: **"+current+"**. If .board appears in the IANA root zone, the local resolver will take precedence on this Mac.",
 			"localhost", "It works immediately with no extra setup.",
 			Option{ID: "localhost", Label: "Lazy localhost", Summary: p.LocalURL},
 			Option{ID: "domain", Label: "Sexy domain", Summary: p.DomainURL + " through puma-dev"})

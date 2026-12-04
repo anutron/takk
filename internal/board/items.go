@@ -104,7 +104,7 @@ func (s *Service) postOnBoard(ctx context.Context, tx *sql.Tx, a access, b board
 	if !found {
 		return Item{}, fmt.Errorf("%w: kind is not enabled", ErrInvalid)
 	}
-	k, err := s.loadKind(ctx, tx, input.Kind, 0)
+	k, err := s.kindForBoard(ctx, tx, b.Mode, input.Kind)
 	if err != nil {
 		return Item{}, err
 	}

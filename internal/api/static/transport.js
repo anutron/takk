@@ -31,7 +31,7 @@ globalThis.DecideAPI = (() => {
       trigger_pending: fields.trigger_pending,
       command: fields.command,
       resolution_note: raw.note,
-      transitions: (kind?.transitions || []).filter(t => t.from === raw.state && t.roles.includes('human') && (!setup || t.key !== 'done')),
+      transitions: (kind?.transitions || []).filter(t => t.from === raw.state && t.roles.includes('human') && (!setup || !['start', 'done', 'dropped'].includes(t.key))),
     };
   }
 

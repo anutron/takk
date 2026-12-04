@@ -24,13 +24,16 @@ import (
 )
 
 type onboardingBrowserFixture struct {
-	Launch  string `json:"launch"`
-	Origin  string `json:"origin"`
-	Agent   string `json:"agent"`
-	Config  string `json:"config"`
-	Mapping string `json:"mapping"`
-	Healthy string `json:"healthy"`
-	Port    int    `json:"port"`
+	Launch   string `json:"launch"`
+	Origin   string `json:"origin"`
+	Agent    string `json:"agent"`
+	Config   string `json:"config"`
+	Mapping  string `json:"mapping"`
+	Healthy  string `json:"healthy"`
+	Binary   string `json:"binary"`
+	Resolver string `json:"resolver"`
+	Plist    string `json:"plist"`
+	Port     int    `json:"port"`
 }
 
 type fakeDomainHealth struct {
@@ -65,7 +68,7 @@ func TestOnboardingInChromium(t *testing.T) {
 	launchAgents := filepath.Join(home, "Library", "LaunchAgents")
 	browserCheck(t, os.MkdirAll(launchAgents, 0700))
 	browserCheck(t, os.Mkdir(fakeBin, 0700))
-	for _, name := range []string{"claude", "puma-dev", "sudo"} {
+	for _, name := range []string{"claude", "sudo"} {
 		browserCheck(t, os.WriteFile(filepath.Join(fakeBin, name), []byte("#!/bin/sh\nexit 99\n"), 0700))
 	}
 	browserCheck(t, os.WriteFile(filepath.Join(launchAgents, "io.puma.dev.plist"), []byte(
@@ -79,10 +82,10 @@ func TestOnboardingInChromium(t *testing.T) {
 	t.Setenv(brand.EnvPrefix()+"CONFIG", "")
 	t.Setenv(brand.EnvPrefix()+"LISTEN_ADDRESS", "127.0.0.1")
 
-	desktop := launchOnboardingBrowserFixture(t, root, home)
+	desktop := launchOnboardingBrowserFixture(t, root, home, fakeBin)
 	fixtures := map[string]any{
 		"desktop":        desktop,
-		"phone":          launchOnboardingBrowserFixture(t, root, home),
+		"phone":          launchOnboardingBrowserFixture(t, root, home, fakeBin),
 		"executablePath": os.Getenv(brand.EnvPrefix() + "E2E_CHROMIUM"),
 		"screenshots":    os.Getenv(brand.EnvPrefix() + "E2E_SCREENSHOTS"),
 	}
@@ -103,7 +106,7 @@ func TestOnboardingInChromium(t *testing.T) {
 	}
 }
 
-func launchOnboardingBrowserFixture(t *testing.T, root, home string) onboardingBrowserFixture {
+func launchOnboardingBrowserFixture(t *testing.T, root, home, fakeBin string) onboardingBrowserFixture {
 	t.Helper()
 	data, err := os.MkdirTemp(root, "data-")
 	browserCheck(t, err)
@@ -121,8 +124,11 @@ func launchOnboardingBrowserFixture(t *testing.T, root, home string) onboardingB
 		t.Fatal(err)
 	}
 	ready := filepath.Join(data, "fake-domain-is-ready")
-	env := setupEnvironment{home: func() (string, error) { return home, nil }, resolverDir: filepath.Join(root, "resolvers"),
-		client: &http.Client{Transport: fakeDomainHealth{marker: ready, data: data}}}
+	resolverDir := filepath.Join(data, "resolvers")
+	browserCheck(t, os.Mkdir(resolverDir, 0700))
+	env := setupEnvironment{home: func() (string, error) { return home, nil }, resolverDir: resolverDir,
+		findPuma: func() error { _, err := exec.LookPath(filepath.Join(fakeBin, "puma-dev")); return err },
+		client:   &http.Client{Transport: fakeDomainHealth{marker: ready, data: data}}}
 	exit := make(chan error, 1)
 	go func() { exit <- runServerWithSetup(ctx, cfg, service, env) }()
 	t.Cleanup(func() {
@@ -155,6 +161,8 @@ func launchOnboardingBrowserFixture(t *testing.T, root, home string) onboardingB
 	return onboardingBrowserFixture{
 		Launch: setup.link, Origin: fmt.Sprintf("http://127.0.0.1:%d", address.Port), Agent: strings.TrimSpace(string(token)),
 		Config: setup.configFile, Mapping: filepath.Join(home, ".puma-dev", brand.Name), Healthy: ready, Port: address.Port,
+		Binary: filepath.Join(fakeBin, "puma-dev"), Resolver: filepath.Join(resolverDir, "board"),
+		Plist: filepath.Join(home, "Library", "LaunchAgents", "io.puma.dev.plist"),
 	}
 }
 

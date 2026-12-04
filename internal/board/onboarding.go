@@ -57,7 +57,7 @@ func (s *Service) PrepareOnboarding(ctx context.Context, human Credential) (Boar
 			return Board{}, err
 		}
 		b, err = scanBoard(tx.QueryRowContext(ctx, `INSERT INTO boards(namespace,mode,ownership_key,name,owner,kinds)
-			VALUES(?,?,'setup','Getting started',?,'["decision","action","fyi"]')
+			VALUES(?,?,'setup','Getting started',?,'["decision","action","fyi","todo"]')
 			RETURNING id,name,mode,owner,ownership_key,kinds,event_head,event_floor`,
 			s.settings().Namespace, onboardingMode, reviewer.ID))
 		if err != nil {
@@ -79,7 +79,7 @@ func (s *Service) setupBoard(ctx context.Context, tx *sql.Tx) (boardRecord, erro
 
 // AdvanceOnboarding replays an accepted answer until the preference is stored
 // and its successor is committed. Saving the same preference twice is safe.
-func (s *Service) AdvanceOnboarding(ctx context.Context, preferences SetupPreferences, save func(SetupPreferences) error, domainAction func() (string, error)) (bool, error) {
+func (s *Service) AdvanceOnboarding(ctx context.Context, preferences SetupPreferences, save func(SetupPreferences) error) (bool, error) {
 	return transact(ctx, s.db, func(tx *sql.Tx) (bool, error) {
 		b, err := s.setupBoard(ctx, tx)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -90,15 +90,15 @@ func (s *Service) AdvanceOnboarding(ctx context.Context, preferences SetupPrefer
 		}
 		var step string
 		var itemID int64
-		var domainID sql.NullInt64
-		err = tx.QueryRowContext(ctx, `SELECT step,item_id,domain_item_id FROM onboarding WHERE board_id=?`, b.ID).
-			Scan(&step, &itemID, &domainID)
+		var pendingDomain bool
+		err = tx.QueryRowContext(ctx, `SELECT step,item_id,domain_todos IS NOT NULL OR domain_item_id IS NOT NULL FROM onboarding WHERE board_id=?`, b.ID).
+			Scan(&step, &itemID, &pendingDomain)
 		if err != nil || step == setupTrial || step == setupComplete {
-			return domainID.Valid, err
+			return pendingDomain, err
 		}
 		item, err := readItem(ctx, tx, b.ID, itemID)
 		if err != nil || !item.Terminal {
-			return domainID.Valid, err
+			return pendingDomain, err
 		}
 		var next string
 		switch step {
@@ -107,20 +107,10 @@ func (s *Service) AdvanceOnboarding(ctx context.Context, preferences SetupPrefer
 		case setupAddress:
 			preferences.Address = item.Choice
 			if item.Choice == "domain" {
-				commands, err := domainAction()
-				if err != nil {
+				if _, err := tx.ExecContext(ctx, `UPDATE onboarding SET domain_todos='null' WHERE board_id=?`, b.ID); err != nil {
 					return false, err
 				}
-				body := "The board will check the HTTPS address and mark this step done once it answers."
-				if commands != "" {
-					body = "Run the commands below to let puma-dev serve your board over HTTPS. " + body
-				}
-				action, err := s.postOnBoard(ctx, tx, setupActor, b,
-					setupAction("Set up your board address", body, commands))
-				if err != nil {
-					return false, err
-				}
-				domainID = sql.NullInt64{Int64: action.ID, Valid: true}
+				pendingDomain = true
 			}
 			next = setupRouting
 		case setupRouting:
@@ -161,32 +151,9 @@ func (s *Service) AdvanceOnboarding(ctx context.Context, preferences SetupPrefer
 		if err != nil {
 			return false, err
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE onboarding SET step=?,item_id=?,domain_item_id=? WHERE board_id=?`, next, nextItem.ID, domainID, b.ID)
-		return domainID.Valid, err
+		_, err = tx.ExecContext(ctx, `UPDATE onboarding SET step=?,item_id=? WHERE board_id=?`, next, nextItem.ID, b.ID)
+		return pendingDomain, err
 	})
-}
-
-func (s *Service) ConfirmSetupDomain(ctx context.Context, save func() error) error {
-	_, err := transact(ctx, s.db, func(tx *sql.Tx) (bool, error) {
-		b, err := s.setupBoard(ctx, tx)
-		if err != nil {
-			return false, err
-		}
-		var id sql.NullInt64
-		err = tx.QueryRowContext(ctx, `SELECT domain_item_id FROM onboarding WHERE board_id=?`, b.ID).Scan(&id)
-		if err != nil || !id.Valid {
-			return false, err
-		}
-		if err := save(); err != nil {
-			return false, err
-		}
-		if err := s.resolveSetupAction(ctx, tx, b.ID, id.Int64, "The HTTPS address is ready."); err != nil {
-			return false, err
-		}
-		_, err = tx.ExecContext(ctx, `UPDATE onboarding SET domain_item_id=NULL WHERE board_id=?`, b.ID)
-		return true, err
-	})
-	return err
 }
 
 func (s *Service) completeSetupTrial(ctx context.Context, tx *sql.Tx, b boardRecord, a access) error {
@@ -208,7 +175,7 @@ func (s *Service) completeSetupTrial(ctx context.Context, tx *sql.Tx, b boardRec
 	if err != nil {
 		return err
 	}
-	if err := s.resolveSetupAction(ctx, tx, setup.ID, id, "An agent posted its first item."); err != nil {
+	if err := s.resolveSetupItem(ctx, tx, setup.ID, id, "An agent posted its first item."); err != nil {
 		return err
 	}
 	if _, err := s.postSetupCard(ctx, tx, setup, setupComplete, SetupPreferences{}); err != nil {
@@ -218,17 +185,20 @@ func (s *Service) completeSetupTrial(ctx context.Context, tx *sql.Tx, b boardRec
 	return err
 }
 
-func (s *Service) resolveSetupAction(ctx context.Context, tx *sql.Tx, boardID, itemID int64, note string) error {
+func (s *Service) resolveSetupItem(ctx context.Context, tx *sql.Tx, boardID, itemID int64, note string) error {
 	item, err := readItem(ctx, tx, boardID, itemID)
 	if err != nil {
 		return err
+	}
+	if item.Terminal {
+		return nil
 	}
 	result, _, err := s.applyResponse(ctx, tx, setupActor, boardID, Response{
 		ActionID: fmt.Sprintf("setup-done-%d", itemID), ItemID: itemID,
 		ExpectedRevision: item.Revision, Action: "done", Note: note,
 	}, time.Now().UTC())
 	if err == nil && result.Outcome != "resolved" {
-		err = fmt.Errorf("could not complete setup action: %s", result.Error)
+		err = fmt.Errorf("could not complete setup item: %s", result.Error)
 	}
 	return err
 }

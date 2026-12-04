@@ -13,67 +13,93 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/argus-foundry/takk/internal/board"
 	"github.com/argus-foundry/takk/internal/brand"
 )
 
 var pumaSuffix = regexp.MustCompile(`(?i)^[a-z0-9][a-z0-9.-]*$`)
 
-func (env setupEnvironment) configurePuma(port int) (string, error) {
+func (env setupEnvironment) configurePuma(port int) error {
 	home, err := env.home()
 	if err != nil {
-		return "", err
+		return err
 	}
 	dir := filepath.Join(home, ".puma-dev")
 	if err := os.MkdirAll(dir, 0700); err != nil {
-		return "", err
+		return err
 	}
 	root, err := os.OpenRoot(dir)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer root.Close()
 	// Replace the entry atomically without following a mapping-file symlink.
-	if err := writePrivateFile(root, brand.Name, ".setup-"+strconv.Itoa(os.Getpid()), strconv.Itoa(port)+"\n"); err != nil {
-		return "", err
+	return writePrivateFile(root, brand.Name, ".setup-"+strconv.Itoa(os.Getpid()), strconv.Itoa(port)+"\n")
+}
+
+func (env setupEnvironment) pumaCommands() (board.SetupDomainCommands, error) {
+	var commands board.SetupDomainCommands
+	home, err := env.home()
+	if err != nil {
+		return commands, err
 	}
 	_, suffix, _ := strings.Cut(brand.DomainHost, ".")
 	plist := filepath.Join(home, "Library", "LaunchAgents", "io.puma.dev.plist")
-	endings, installed, err := pumaEndings(plist)
+	endings, err := pumaEndings(plist)
 	if err != nil {
-		return "", err
+		return commands, err
 	}
 	handlesDomain := slices.Contains(endings, suffix)
 	_, resolveErr := os.Stat(filepath.Join(env.resolverDir, suffix))
 	if resolveErr != nil && !errors.Is(resolveErr, os.ErrNotExist) {
-		return "", resolveErr
+		return commands, resolveErr
 	}
-	_, pumaErr := exec.LookPath("puma-dev")
-	var commands []string
-	if pumaErr != nil && !installed {
-		commands = append(commands, "brew install puma-dev")
+	findPuma := env.findPuma
+	if findPuma == nil {
+		findPuma = findPumaOnPath
+	}
+	if findPuma() != nil {
+		commands.Install = "brew install puma-dev"
 	}
 	if !handlesDomain {
 		endings = append(endings, suffix)
 	}
 	list := strings.Join(endings, ":")
-	if !handlesDomain || resolveErr != nil || !installed {
-		commands = append(commands, "sudo puma-dev -setup -d "+list, "puma-dev -install -d "+list)
+	if resolveErr != nil {
+		commands.Resolver = "sudo puma-dev -setup -d " + list
 	}
-	return strings.Join(commands, "\n"), nil
+	if !handlesDomain {
+		commands.Launch = "puma-dev -install -d " + list
+	}
+	return commands, nil
 }
 
-func pumaEndings(path string) ([]string, bool, error) {
+func findPumaOnPath() error {
+	_, err := exec.LookPath("puma-dev")
+	if err == nil {
+		return nil
+	}
+	// A login service need not inherit the terminal's Homebrew PATH.
+	for _, path := range []string{"/opt/homebrew/bin/puma-dev", "/usr/local/bin/puma-dev"} {
+		if _, lookupErr := exec.LookPath(path); lookupErr == nil {
+			return nil
+		}
+	}
+	return err
+}
+
+func pumaEndings(path string) ([]string, error) {
 	f, err := os.Open(path)
 	if errors.Is(err, os.ErrNotExist) {
-		return []string{"test"}, false, nil
+		return []string{"test"}, nil
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	defer f.Close()
 	args, err := plistArguments(xml.NewDecoder(io.LimitReader(f, 1<<20)))
 	if err != nil {
-		return nil, false, fmt.Errorf("read puma-dev launch arguments: %w", err)
+		return nil, fmt.Errorf("read puma-dev launch arguments: %w", err)
 	}
 	var endings []string
 	for i, arg := range args {
@@ -84,7 +110,7 @@ func pumaEndings(path string) ([]string, bool, error) {
 		if flag {
 			for _, suffix := range strings.Split(value, ":") {
 				if !pumaSuffix.MatchString(suffix) {
-					return nil, false, errors.New("invalid suffix in the puma-dev launch arguments")
+					return nil, errors.New("invalid suffix in the puma-dev launch arguments")
 				}
 				suffix = strings.ToLower(suffix)
 				if !slices.Contains(endings, suffix) {
@@ -96,7 +122,7 @@ func pumaEndings(path string) ([]string, bool, error) {
 	if len(endings) == 0 {
 		endings = []string{"test"}
 	}
-	return endings, true, nil
+	return endings, nil
 }
 
 func plistArguments(d *xml.Decoder) ([]string, error) {
