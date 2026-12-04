@@ -56,8 +56,8 @@ async function preferences($: Engine): Promise<{ base: string; wake: boolean }> 
   // The Go service writes this section after the user answers. Read the
   // preferred destination from the local config before sending a credential.
   const setup = config.split(/^\s*\[(?!\[)/m).find(section => /^setup\]/.test(section)) || ''
-  const domain = /^\s*address\s*=\s*"domain"\s*$/m.test(setup)
-    ? setup.match(/^\s*domain_origin\s*=\s*"(https:\/\/[a-z0-9-]+\.[a-z0-9-]+)"\s*$/m)?.[1]
+  const domain = /^\s*address\s*=\s*"domain"[ \t]*(?:#.*)?$/m.test(setup)
+    ? setup.match(/^\s*domain_origin\s*=\s*"(https:\/\/[a-z0-9-]+\.[a-z0-9-]+)"[ \t]*(?:#.*)?$/m)?.[1]
     : undefined
   return { base: domain || local, wake: !/^\s*wake\s*=\s*false\s*(?:#.*)?$/m.test(setup) }
 }

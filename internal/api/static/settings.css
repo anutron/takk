@@ -1,0 +1,29 @@
+.settings-page a:not(.clear) { text-decoration: none; }
+.settings-main { max-width: 850px; padding-bottom: 40px; }
+.settings-main .lede { padding: 38px 0 16px; }
+.settings-main .lede h1 { font-size: clamp(38px, 6vw, 52px); }
+.settings-main section.settings-group { gap: 0; }
+.settings-group h2 { margin-bottom: 5px; }
+.settings-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(190px, 36%); gap: 20px; align-items: center; padding: 14px 0; }
+.settings-row + .settings-row { border-top: 1px solid var(--line); }
+.settings-row:last-child { padding-bottom: 2px; }
+.settings-copy label { font-weight: 650; }
+.settings-copy p { margin-top: 3px; }
+.settings-effect { margin-bottom: 0; font-size: 11.5px; color: var(--accent-ink); }
+.settings-input { min-width: 0; width: 100%; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: var(--r-sm); background: var(--surface); color: var(--ink); font: inherit; }
+.settings-input[type=checkbox] { width: 20px; height: 20px; justify-self: end; accent-color: var(--accent); cursor: pointer; }
+.settings-input:disabled { opacity: .5; cursor: default; }
+.settings-actions { display: flex; flex-wrap: wrap; gap: 8px; padding: 13px 0; margin-top: 12px; }
+#settings-form[data-dirty="true"] .settings-actions { position: sticky; bottom: 0; background: var(--bg); z-index: 2; }
+.settings-notice, #settings-status:not(:empty) { margin: 12px 0 0; padding: 12px 14px; border: 1px solid var(--line-strong); border-radius: var(--r); background: var(--surface); }
+.settings-notice p { margin: 4px 0; }
+.settings-notice code { display: block; white-space: pre-wrap; overflow-wrap: anywhere; }
+#settings-status:empty { display: none; }
+
+@media (max-width: 590px) {
+  .settings-main { padding-inline: 14px; }
+  .settings-main .lede { padding-top: 26px; }
+  .settings-row { grid-template-columns: minmax(0, 1fr); gap: 8px; }
+  .settings-row:has(input[type=checkbox]) { grid-template-columns: minmax(0, 1fr) auto; }
+  .settings-input:not([type=checkbox]) { font-size: 16px; }
+}

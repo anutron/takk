@@ -22,23 +22,29 @@ const decidePath = "/decide"
 //go:embed static/*
 var decideAssets embed.FS
 
+type pageAsset struct{ path, file, contentType string }
+
 func mountDecide(mux *http.ServeMux) {
 	mux.HandleFunc("GET /{$}", redirectToDecide)
 	mux.HandleFunc("GET "+decidePath+"/{$}", redirectToDecide)
-	for _, asset := range []struct{ path, file, contentType string }{
-		{decidePath, "static/decide.html", "text/html; charset=utf-8"},
-		{"/decide/app.js", "static/app.js", "text/javascript; charset=utf-8"},
-		{"/decide/markup.js", "static/markup.js", "text/javascript; charset=utf-8"},
-		{"/decide/transport.js", "static/transport.js", "text/javascript; charset=utf-8"},
-		{"/decide/style.css", "static/style.css", "text/css; charset=utf-8"},
-		{"/decide/local-paths.js", "static/local-paths.js", "text/javascript; charset=utf-8"},
-		{"/decide/local-paths.css", "static/local-paths.css", "text/css; charset=utf-8"},
-	} {
+	mountPageAssets(mux,
+		pageAsset{decidePath, "static/decide.html", "text/html; charset=utf-8"},
+		pageAsset{"/decide/app.js", "static/app.js", "text/javascript; charset=utf-8"},
+		pageAsset{"/decide/markup.js", "static/markup.js", "text/javascript; charset=utf-8"},
+		pageAsset{"/decide/transport.js", "static/transport.js", "text/javascript; charset=utf-8"},
+		pageAsset{"/decide/style.css", "static/style.css", "text/css; charset=utf-8"},
+		pageAsset{"/decide/local-paths.js", "static/local-paths.js", "text/javascript; charset=utf-8"},
+		pageAsset{"/decide/local-paths.css", "static/local-paths.css", "text/css; charset=utf-8"},
+	)
+}
+
+func mountPageAssets(mux *http.ServeMux, assets ...pageAsset) {
+	for _, asset := range assets {
 		data, err := decideAssets.ReadFile(asset.file)
 		if err != nil {
 			panic(err)
 		}
-		if asset.path == decidePath {
+		if strings.HasPrefix(asset.contentType, "text/html") {
 			mark := strings.ToUpper(brand.Name[:1])
 			data = []byte(strings.NewReplacer(
 				"{{brandMark}}", mark, "{{brandName}}", mark+brand.Name[1:],
@@ -182,14 +188,18 @@ func (s server) browserCredential(r *http.Request) (board.Credential, error) {
 	if err != nil {
 		return cred, err
 	}
+	return cred, checkBrowserRequest(r, session)
+}
+
+func checkBrowserRequest(r *http.Request, session board.HumanSession) error {
 	csrf := r.Header.Get("X-CSRF-Token")
 	mutation := r.Method != http.MethodGet && r.Method != http.MethodHead
 	validCSRF := subtle.ConstantTimeCompare([]byte(csrf), []byte(session.CSRF)) == 1
 	if mutation && (!sameOrigin(r) || !validCSRF) {
-		return cred, board.ErrForbidden
+		return board.ErrForbidden
 	}
 	if !mutation && csrf != "" && !validCSRF {
-		return cred, board.ErrUnauthenticated
+		return board.ErrUnauthenticated
 	}
-	return cred, nil
+	return nil
 }

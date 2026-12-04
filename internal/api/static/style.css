@@ -80,6 +80,7 @@ h2 { font-size: 16px; line-height: 1.3; font-weight: 620; }
 .bar-tools { margin-left: auto; display: flex; align-items: center; gap: 6px; }
 
 .icon-btn { width: 32px; padding: 0; font: 600 14px var(--body); }
+.settings-link { font-size: 18px; text-decoration: none; }
 
 /* Three-column layout */
 .page-layout { --rail-width: clamp(270px, 27vw, 388px); --annotation-width: 300px; display: grid; grid-template-columns: var(--rail-width) minmax(0, 1fr); min-height: calc(100vh - var(--bar-h)); }

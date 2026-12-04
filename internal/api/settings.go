@@ -1,0 +1,61 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+
+	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/config"
+)
+
+type SettingsView struct {
+	Fields            []config.SettingField `json:"fields"`
+	RestartCommand    string                `json:"restart_command,omitempty"`
+	RestartMessage    string                `json:"restart_message,omitempty"`
+	DomainPending     bool                  `json:"domain_pending,omitempty"`
+	DomainOrigin      string                `json:"domain_origin,omitempty"`
+	ServiceTransition bool                  `json:"service_transition,omitempty"`
+	ServiceError      string                `json:"service_error,omitempty"`
+}
+
+type SettingsBackend interface {
+	Read(context.Context) (SettingsView, error)
+	Update(context.Context, map[string]json.RawMessage) (SettingsView, error)
+}
+
+func MountSettings(mux *http.ServeMux, service *board.Service, owner string, backend SettingsBackend) {
+	s := server{service}
+	mountPageAssets(mux,
+		pageAsset{"/settings", "static/settings.html", "text/html; charset=utf-8"},
+		pageAsset{"/settings/settings.js", "static/settings.js", "text/javascript; charset=utf-8"},
+		pageAsset{"/settings/settings.css", "static/settings.css", "text/css; charset=utf-8"},
+	)
+	handle := func(w http.ResponseWriter, r *http.Request) {
+		noStore(w)
+		_, session, err := s.browserSession(r)
+		if err == nil {
+			err = checkBrowserRequest(r, session)
+		}
+		if err == nil && (session.PrincipalID != owner || !session.CanRespond) {
+			err = board.ErrForbidden
+		}
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if r.Method == http.MethodPatch {
+			var updates map[string]json.RawMessage
+			if !readJSON(w, r, &updates) {
+				return
+			}
+			view, err := backend.Update(r.Context(), updates)
+			reply(w, http.StatusOK, view, err)
+			return
+		}
+		view, err := backend.Read(r.Context())
+		reply(w, http.StatusOK, view, err)
+	}
+	mux.HandleFunc("GET "+prefix+"/settings", handle)
+	mux.HandleFunc("PATCH "+prefix+"/settings", handle)
+}

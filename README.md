@@ -29,6 +29,8 @@ command printed by status from the project you want to review. For headless
 setup, service commands and manual provisioning, see the
 [quickstart guide](docs/quickstart.md).
 
+Open the gear in Decide to manage [Settings](docs/settings.md).
+
 See the [REST v1 contract](internal/api/README.md) for board setup, posting,
 response batches, and replay.
 

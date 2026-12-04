@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/config"
 )
 
 func TestSetupDomainPostsOnlyMissingTodos(t *testing.T) {
@@ -18,7 +19,7 @@ func TestSetupDomainPostsOnlyMissingTodos(t *testing.T) {
 			s, _, _, _ := fixture(t, board.ProjectMode)
 			human := board.Bearer(must(s.CreateToken(ctx, board.Principal{ID: "reviewer", Role: board.Human, Grants: board.GrantRead | board.GrantRespond}, time.Time{}, 0)).Secret)
 			b := must(s.PrepareOnboarding(ctx, human))
-			preferences := board.SetupPreferences{Mode: board.ProjectMode, LocalURL: "http://takk.localhost:7337", DomainURL: "https://takk.board"}
+			preferences := config.Defaults("").OnboardingPreferences(false)
 			for _, choice := range []string{"yes", "domain"} {
 				item := must(s.List(ctx, human, b.ID, board.ListFilter{Kind: "decision"})).Items[0]
 				answer := must(s.Resolve(ctx, human, b.ID, board.Response{ActionID: choice, ItemID: item.ID, ExpectedRevision: item.Revision, Action: "answer", Choice: choice}))

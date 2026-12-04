@@ -395,6 +395,7 @@
       }
       clearNotice();
       selected=role;persist();
+      $('settings-link').href=role?'/settings?board='+role:'/settings';
     }
   }
   function browse(role,kind){

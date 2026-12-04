@@ -7,7 +7,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 
 	"github.com/BurntSushi/toml"
 	"github.com/argus-foundry/takk/internal/board"
@@ -24,6 +23,7 @@ type Config struct {
 	TLSCertFile    string    `toml:"tls_cert_file"`
 	TLSKeyFile     string    `toml:"tls_key_file"`
 	Setup          Setup     `toml:"setup"`
+	KeepRunning    bool      `toml:"-" json:"-"`
 }
 
 type Setup struct {
@@ -64,20 +64,9 @@ func LoadFor(dir string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	path := (Config{DataDir: dir}).ConfigPath()
-	required := os.Getenv(prefix+"CONFIG") != ""
-	cfg := Defaults(dir)
-	meta, err := toml.DecodeFile(path, &cfg)
-	if err != nil && (required || !errors.Is(err, os.ErrNotExist)) {
-		// TOML parser diagnostics can include arbitrary configuration text.
-		return Config{}, fmt.Errorf("could not read configuration from %q", path)
-	}
-	if len(meta.Undecoded()) != 0 {
-		keys := make([]string, 0, len(meta.Undecoded()))
-		for _, key := range meta.Undecoded() {
-			keys = append(keys, key.String())
-		}
-		return Config{}, fmt.Errorf("unknown configuration keys: %s", strings.Join(keys, ", "))
+	cfg, err := LoadSaved(dir, (Config{DataDir: dir}).ConfigPath())
+	if err != nil {
+		return Config{}, err
 	}
 	if address := os.Getenv(prefix + "LISTEN_ADDRESS"); address != "" {
 		cfg.Listen = address
@@ -88,26 +77,38 @@ func LoadFor(dir string) (Config, error) {
 			return Config{}, errors.New("invalid port override")
 		}
 	}
-	if err := cfg.ValidateListener(); err != nil {
-		return Config{}, err
-	}
-	if cfg.Port < 1 || cfg.Port > 65535 {
-		return Config{}, errors.New("port must be between 1 and 65535")
-	}
-	if err := cfg.Settings().Validate(); err != nil {
+	if err := cfg.validate(); err != nil {
 		return Config{}, err
 	}
 	return cfg, nil
 }
 
-func Defaults(dir string) Config {
-	return Config{
-		DataDir: dir, Listen: "127.0.0.1", Port: 7337,
-		Board:          Ownership{Mode: board.ProjectMode, Namespace: "default", AllowOverride: true},
-		Kinds:          []string{"decision", "fyi", "action", "todo"},
-		EventRetention: 10000,
-		Setup:          Setup{Address: "localhost", Wake: true},
+// LoadSaved reads the editable file values before environment overrides.
+func LoadSaved(dir, path string) (Config, error) {
+	cfg := Defaults(dir)
+	if _, err := toml.DecodeFile(path, &cfg); err != nil &&
+		(os.Getenv(brand.EnvPrefix()+"CONFIG") != "" || !errors.Is(err, os.ErrNotExist)) {
+		return Config{}, fmt.Errorf("could not read configuration from %q", path)
 	}
+	return cfg, nil
+}
+
+func Defaults(dir string) Config {
+	cfg := Config{DataDir: dir}
+	for _, setting := range registry {
+		setting.reset(&cfg)
+	}
+	return cfg
+}
+
+func (c Config) validate() error {
+	if err := c.ValidateListener(); err != nil {
+		return err
+	}
+	if c.Port < 1 || c.Port > 65535 {
+		return errors.New("port must be between 1 and 65535")
+	}
+	return c.Settings().Validate()
 }
 
 func (c Config) ValidateListener() error {
