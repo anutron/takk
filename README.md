@@ -48,27 +48,9 @@ skills, and a board mod. The mod shows a band above the prompt with open and
 answered counts, offers `/board`, and wakes an idle session when you answer.
 Use `/board`, `/board deferred`, and `/board history` to open a read-only
 item snapshot. Human responses use the scoped Decide review link.
-Nothing here installs into your Claude configuration. Do not install this
-plugin from a marketplace until the repository has moved to its permanent
-home. For a trial, load it for one session from the checkout.
 
-1. Build and put the binary on your `PATH`: `make build`, then copy
-   `bin/takk` somewhere on it. The plugin launches `takk` by name.
-2. Start the service: `takk serve` in a spare terminal. Check it with
-   `curl -i http://127.0.0.1:7337/healthz` (204 means up).
-3. In the project directory you will run Claude in, run `takk init`. It
-   registers an agent for the project and writes its credential to
-   `<data dir>/tokens/<project>.token` (mode 0600, outside your repository).
-   The secret is never printed. Run it again to replace the credential.
-4. Start Claude with the plugin loaded for this session only:
-   `claude --plugin-dir /path/to/takk/plugin`.
-5. Ask the agent to post a decision. Register a reviewer once with
-   `takk token create -role human reviewer`, have a board manager grant it
-   membership, then run `takk decide <board id>` with that credential in
-   `TAKK_TOKEN` to get the review page link. Answer there.
-6. Within a few seconds the band shows the answer, and an idle session is
-   woken with a fixed hint to read it. A session without the mod picks the
-   answer up at the end of its next turn through the `board-turn-check` skill.
+Follow the [local trial quickstart](docs/quickstart.md) to post a decision
+from a vanilla Claude Code session, answer in Decide and verify the wake.
 
 ### Session identity and credentials
 
@@ -115,7 +97,7 @@ data path, registration state keys, and mod commands.
 - `plugin/hooks/register.tsx`: the autostart variable and CLI command.
 - `plugin/types/index.d.ts` and the `plugin: 'takk'` atoms in
   `plugin/hooks/register.tsx`: the state key.
-- Any `claude --plugin-dir` and `takk` commands in this README and `docs/codex.md`.
+- The product-specific commands and variables in this README, `docs/quickstart.md` and `docs/codex.md`.
 - The bootstrap `cmd/takk` path and its references in the Makefile.
 
 Skills, tool names and the wake hint stay generic and need no change.
