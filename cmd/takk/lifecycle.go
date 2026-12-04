@@ -21,21 +21,23 @@ import (
 
 	"github.com/argus-foundry/takk/internal/brand"
 	"github.com/argus-foundry/takk/internal/config"
+	"github.com/argus-foundry/takk/internal/service"
 	"golang.org/x/sys/unix"
 )
 
 const (
 	serverPIDFile  = "server.pid"
-	serverLogFile  = "server.log"
+	serverLogFile  = service.LogFile
 	controlPath    = "/_local/stop"
 	instanceHeader = "X-Board-Instance"
 )
 
 type serverRecord struct {
-	PID    int    `json:"pid"`
-	Origin string `json:"origin"`
-	Key    string `json:"key"`
-	Config string `json:"config"`
+	PID     int    `json:"pid"`
+	Origin  string `json:"origin"`
+	Key     string `json:"key"`
+	Config  string `json:"config"`
+	Launchd bool   `json:"launchd,omitempty"`
 }
 
 func configDigest(cfg config.Config) string {
@@ -109,7 +111,8 @@ func lockFile(ctx context.Context, path string, wait bool) (*os.File, error) {
 }
 
 func registerServer(cfg config.Config, origin string) (serverRecord, error) {
-	record := serverRecord{PID: os.Getpid(), Origin: origin, Key: rand.Text(), Config: configDigest(cfg)}
+	record := serverRecord{PID: os.Getpid(), Origin: origin, Key: rand.Text(), Config: configDigest(cfg),
+		Launchd: os.Getenv(brand.EnvPrefix()+"LAUNCHD") == "1"}
 	raw, err := json.Marshal(record)
 	if err != nil {
 		return serverRecord{}, err
@@ -186,6 +189,22 @@ func managedServer(ctx context.Context, dir string) (serverRecord, bool, error) 
 }
 
 func ensureServer(ctx context.Context, cfg config.Config) (serverRecord, bool, error) {
+	agent, err := localAgent()
+	if err != nil {
+		return serverRecord{}, false, err
+	}
+	installed, _, err := agentInstallation(agent)
+	if err != nil {
+		return serverRecord{}, false, err
+	}
+	if installed == cfg.DataDir {
+		record, err := startAgent(ctx, agent, cfg.DataDir)
+		if err == nil && record.Config != configDigest(cfg) {
+			return serverRecord{}, false, fmt.Errorf("the launchd server is using different settings. Check %s and %s",
+				agent.Path, cfg.ConfigPath())
+		}
+		return record, false, err
+	}
 	_, running, err := managedServer(ctx, cfg.DataDir)
 	if err != nil && !running {
 		return serverRecord{}, false, err
@@ -203,7 +222,7 @@ func ensureServer(ctx context.Context, cfg config.Config) (serverRecord, bool, e
 		}
 		defer log.Close()
 		cmd := exec.Command(binary, "serve")
-		cmd.Env = append(os.Environ(), brand.EnvPrefix()+"DATA_DIR="+cfg.DataDir)
+		cmd.Env = append(os.Environ(), brand.EnvPrefix()+"DATA_DIR="+cfg.DataDir, brand.EnvPrefix()+"LAUNCHD=")
 		cmd.Stdout, cmd.Stderr = log, log
 		cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 		if err := cmd.Start(); err != nil {
@@ -213,27 +232,34 @@ func ensureServer(ctx context.Context, cfg config.Config) (serverRecord, bool, e
 		go func() { wait <- cmd.Wait() }()
 		exited = wait
 	}
+	record, err := waitForServer(ctx, cfg.DataDir, &cfg, exited, false)
+	return record, err == nil && !running, err
+}
+
+func waitForServer(ctx context.Context, dir string, cfg *config.Config, exited <-chan error, launchd bool) (serverRecord, error) {
+	logPath := filepath.Join(dir, serverLogFile)
 	ready, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
 	for {
-		record, err := readServer(cfg.DataDir)
-		if err == nil && record.request(ready, http.MethodGet, "/healthz") == nil {
-			if record.Config != configDigest(cfg) {
-				return serverRecord{}, false, fmt.Errorf("server is using earlier settings. Run %s stop, then rerun quickstart", brand.Name)
+		record, err := readServer(dir)
+		if err == nil && record.Launchd == launchd && record.request(ready, http.MethodGet, "/healthz") == nil {
+			if cfg != nil && record.Config != configDigest(*cfg) {
+				return serverRecord{}, fmt.Errorf("server is using earlier settings. Run %s stop, then rerun quickstart", brand.Name)
 			}
-			return record, !running, nil
+			return record, nil
 		}
 		select {
 		case <-ready.Done():
-			return serverRecord{}, false, fmt.Errorf("server did not become healthy. Check %s", logPath)
+			return serverRecord{}, fmt.Errorf("server did not become healthy. Check %s", logPath)
 		case <-exited:
 			// A foreground serve can win the listener race. Check for its
 			// runtime record before reporting a startup failure.
-			record, active, err := managedServer(ready, cfg.DataDir)
-			if err == nil && active && record.Config == configDigest(cfg) && record.request(ready, http.MethodGet, "/healthz") == nil {
-				return record, false, nil
+			record, active, err := managedServer(ready, dir)
+			if err == nil && active && record.Launchd == launchd &&
+				(cfg == nil || record.Config == configDigest(*cfg)) && record.request(ready, http.MethodGet, "/healthz") == nil {
+				return record, nil
 			}
-			return serverRecord{}, false, fmt.Errorf("server exited during startup. Check %s", logPath)
+			return serverRecord{}, fmt.Errorf("server exited during startup. Check %s", logPath)
 		case <-time.After(30 * time.Millisecond):
 		}
 	}
@@ -252,9 +278,18 @@ func lifecycleCommand(ctx context.Context, name string, args []string, out, errO
 	if flags.NArg() != 0 {
 		return fmt.Errorf("%s takes no positional arguments", name)
 	}
-	dir, err := config.DataDir(*dataDir)
+	agent, err := localAgent()
 	if err != nil {
 		return err
+	}
+	dir, err := lifecycleDir(*dataDir, agent)
+	if err != nil {
+		return err
+	}
+	if name == "start" {
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return err
+		}
 	}
 	lock, err := lockFile(ctx, filepath.Join(dir, "quickstart.lock"), true)
 	if errors.Is(err, os.ErrNotExist) {
@@ -265,31 +300,126 @@ func lifecycleCommand(ctx context.Context, name string, args []string, out, errO
 		return err
 	}
 	defer lock.Close()
+	if name == "status" {
+		return reportServer(ctx, dir, agent, out)
+	}
+	if name == "start" {
+		installed, _, err := agentInstallation(agent)
+		if err != nil {
+			return err
+		}
+		var record serverRecord
+		if installed == dir {
+			record, err = startAgent(ctx, agent, dir)
+		} else {
+			var cfg config.Config
+			cfg, err = config.LoadFor(dir)
+			if err == nil && cfg.Listen != "127.0.0.1" {
+				return errors.New("start requires listen_address = 127.0.0.1")
+			}
+			if err == nil {
+				record, _, err = ensureServer(ctx, cfg)
+			}
+		}
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(out, "Server is running at %s.\n", record.Origin)
+		return err
+	}
+
+	installed, _, err := agentInstallation(agent)
+	if err != nil {
+		return err
+	}
+	if installed == dir {
+		if err := stopAgent(ctx, agent, dir); err != nil {
+			return err
+		}
+	}
+	if err := stopDetached(ctx, dir); err != nil {
+		return err
+	}
+	_, err = fmt.Fprintln(out, "Server is stopped.")
+	return err
+}
+
+func reportServer(ctx context.Context, dir string, agent *service.Agent, out io.Writer) error {
 	record, active, err := managedServer(ctx, dir)
 	if err != nil {
 		return fmt.Errorf("could not identify the local server: %w", err)
 	}
 	if !active {
-		_, err := fmt.Fprintln(out, "Server is stopped.")
+		installed, _, err := agentInstallation(agent)
+		if err != nil {
+			return err
+		}
+		if installed == dir {
+			target, err := agent.Loaded(ctx)
+			if err != nil {
+				return err
+			}
+			if target != "" {
+				_, err = fmt.Fprintln(out, "LaunchAgent is loaded. The server is not running.")
+			} else {
+				_, err = fmt.Fprintln(out, "Server is stopped. LaunchAgent is installed.")
+			}
+			return err
+		}
+		_, err = fmt.Fprintln(out, "Server is stopped.")
 		return err
 	}
 	if err := record.request(ctx, http.MethodGet, "/healthz"); err != nil {
 		return fmt.Errorf("server is active but not healthy: %w", err)
 	}
-	if name == "status" {
-		_, err := fmt.Fprintf(out, "Server is running at %s (PID %d).\n", record.Origin, record.PID)
+	manager := "local process"
+	if record.Launchd {
+		manager = "launchd"
+	}
+	_, err = fmt.Fprintf(out, "Server is running at %s (PID %d, %s).\n", record.Origin, record.PID, manager)
+	return err
+}
+
+func stopAgent(ctx context.Context, agent *service.Agent, dir string) error {
+	target, err := agent.Loaded(ctx)
+	if err != nil || target == "" {
 		return err
+	}
+	if err := agent.Stop(ctx); err != nil {
+		return err
+	}
+	return waitForShutdown(ctx, dir)
+}
+
+func stopDetached(ctx context.Context, dir string) error {
+	record, active, err := managedServer(ctx, dir)
+	if err != nil {
+		return fmt.Errorf("could not identify the local server: %w", err)
+	}
+	if !active {
+		return nil
+	}
+	if record.Launchd {
+		return errors.New("the server is managed by launchd. Stop the LaunchAgent before stopping the process")
+	}
+	if err := record.request(ctx, http.MethodGet, "/healthz"); err != nil {
+		return fmt.Errorf("server is active but not healthy: %w", err)
 	}
 	if err := record.request(ctx, http.MethodPost, controlPath); err != nil {
 		return fmt.Errorf("could not stop the local server: %w", err)
 	}
+	return waitForShutdown(ctx, dir)
+}
+
+func waitForShutdown(ctx context.Context, dir string) error {
 	wait, cancel := context.WithTimeout(ctx, 7*time.Second)
 	defer cancel()
 	stopped, err := lockFile(wait, filepath.Join(dir, "serve.lock"), true)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
 		return fmt.Errorf("waiting for server shutdown: %w", err)
 	}
-	stopped.Close()
-	_, err = fmt.Fprintln(out, "Server stopped.")
-	return err
+	return stopped.Close()
 }

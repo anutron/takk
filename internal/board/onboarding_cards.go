@@ -21,7 +21,7 @@ func setupCard(step string, p SetupPreferences) PostInput {
 	switch step {
 	case setupStart:
 		return setupDecision("Set up your preferences now?",
-			"Choose how your board works in five quick decisions. The defaults work out of the box, so you can defer this and come back anytime.",
+			"Choose how your board works. The defaults work out of the box, so you can defer this and come back anytime.",
 			"yes", "Start here to see the available settings.",
 			Option{ID: "yes", Label: "Yes"}, Option{ID: "hell-yes", Label: "Hell yes"})
 	case setupAddress:
@@ -66,6 +66,11 @@ func setupCard(step string, p SetupPreferences) PostInput {
 			"The plugin can wake an idle Claude session when your answer arrives. Current default: **"+current+"**.",
 			"wake", "Claude can continue when you answer, even if you leave the terminal idle.",
 			Option{ID: "wake", Label: "Wake Claude"}, Option{ID: "wait", Label: "Wait for the next turn"})
+	case setupService:
+		return setupDecision("Keep the board running after login?",
+			"Install a macOS login service so the board is available when you sign in. Choose No to start it yourself when you need it.",
+			"yes", "Keep the board available after you log in.",
+			Option{ID: "yes", Label: "Yes, keep it running"}, Option{ID: "no", Label: "No, I’ll start it myself"})
 	case setupTrial:
 		kind := "fyi"
 		if len(p.Kinds) > 0 {

@@ -19,6 +19,7 @@ const (
 	setupOverride                     = "override"
 	setupKinds                        = "kinds"
 	setupWake                         = "wake"
+	setupService                      = "service"
 	setupTrial                        = "trial"
 	setupComplete                     = "complete"
 )
@@ -35,6 +36,8 @@ type SetupPreferences struct {
 	AllowOverride bool
 	Kinds         []string
 	Wake          bool
+	OfferService  bool
+	KeepRunning   bool
 }
 
 func (s *Service) PrepareOnboarding(ctx context.Context, human Credential) (Board, error) {
@@ -139,6 +142,12 @@ func (s *Service) AdvanceOnboarding(ctx context.Context, preferences SetupPrefer
 			next = setupWake
 		case setupWake:
 			preferences.Wake = item.Choice == "wake"
+			next = setupTrial
+			if preferences.OfferService {
+				next = setupService
+			}
+		case setupService:
+			preferences.KeepRunning = item.Choice == "yes"
 			next = setupTrial
 		default:
 			return false, fmt.Errorf("unknown setup step %q", step)

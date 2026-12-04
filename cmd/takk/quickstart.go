@@ -21,6 +21,7 @@ import (
 	"github.com/argus-foundry/takk/internal/board"
 	"github.com/argus-foundry/takk/internal/brand"
 	"github.com/argus-foundry/takk/internal/config"
+	"github.com/mattn/go-isatty"
 	"golang.org/x/sys/unix"
 )
 
@@ -49,10 +50,12 @@ func localReviewerToken(cfg config.Config) (string, error) {
 	return secret, nil
 }
 
-func quickstartCommand(ctx context.Context, args []string, out, errOut io.Writer) error {
+func quickstartCommand(ctx context.Context, args []string, in *os.File, out, errOut io.Writer) error {
 	flags := flag.NewFlagSet(brand.Name+" quickstart", flag.ContinueOnError)
 	flags.SetOutput(errOut)
-	flags.Bool("yes", false, "accept the defaults (quickstart always runs without prompts)")
+	yes := flags.Bool("yes", false, "accept the defaults without prompting")
+	no := flags.Bool("no", false, "skip the service offer")
+	offerService := flags.Bool("offer-service", false, "offer a macOS service in interactive checkout setup")
 	noBrowser := flags.Bool("no-browser", false, "print the review link")
 	noDemo := flags.Bool("no-demo", false, "open the project board without creating the demo")
 	wantPlugin := flags.Bool("install-plugin", false, "install the Claude Code plugin at user scope")
@@ -66,7 +69,14 @@ func quickstartCommand(ctx context.Context, args []string, out, errOut io.Writer
 	if flags.NArg() != 0 {
 		return errors.New("quickstart takes no positional arguments")
 	}
-	dir, err := config.DataDir(*dataDir)
+	if *yes && *no {
+		return errors.New("use either --yes or --no")
+	}
+	agent, err := localAgent()
+	if err != nil {
+		return err
+	}
+	dir, err := lifecycleDir(*dataDir, agent)
 	if err != nil {
 		return err
 	}
@@ -87,15 +97,29 @@ func quickstartCommand(ctx context.Context, args []string, out, errOut io.Writer
 	}
 
 	cfg, link := setup.cfg, setup.link
+	executable, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	if agent != nil && *offerService {
+		installed, _, err := agentInstallation(agent)
+		if err != nil {
+			return err
+		}
+		if installed == "" && !*yes && !*no && isatty.IsTerminal(in.Fd()) &&
+			confirmYes(in, out, "Keep the board running after login with launchd? [y/N] ") {
+			record, err := installLocalService(ctx, agent, cfg, executable)
+			if err != nil {
+				return fmt.Errorf("could not install the login service: %w", err)
+			}
+			fmt.Fprintf(out, "Service installed and running under launchd at %s.\n", record.Origin)
+		}
+	}
 	if !*noBrowser && openReview(ctx, link) {
 		fmt.Fprintln(out, "Opened Decide in your browser.")
 	} else {
 		fmt.Fprintf(out, "Review link: %s\n", link)
 		fmt.Fprintln(out, "Open the one-use link within 90 seconds.")
-	}
-	executable, err := os.Executable()
-	if err != nil {
-		return err
 	}
 	binDir := filepath.Dir(executable)
 	checkout := filepath.Dir(binDir)
@@ -108,7 +132,7 @@ func quickstartCommand(ctx context.Context, args []string, out, errOut io.Writer
 	dirFlag := " --data-dir " + shellQuote(cfg.DataDir)
 	fmt.Fprintf(out, "  Status: %s status%s\n", binary, dirFlag)
 	fmt.Fprintf(out, "  Stop: %s stop%s\n", binary, dirFlag)
-	fmt.Fprintf(out, "  Restart: %s quickstart%s\n", binary, dirFlag)
+	fmt.Fprintf(out, "  Start: %s start%s\n", binary, dirFlag)
 	fmt.Fprintf(out, "  Remove demo: %s demo --reset%s\n", binary, dirFlag)
 	fmt.Fprintf(out, "  Logs: %s\n", filepath.Join(cfg.DataDir, serverLogFile))
 	fmt.Fprintf(out, "  Codex setup: %s\n", filepath.Join(checkout, "docs", "codex.md"))
@@ -319,7 +343,7 @@ func offerClaude(ctx context.Context, cfg config.Config, checkout, binDir string
 		fmt.Fprintln(out, "For persistent Claude Code installation, rerun quickstart with --install-plugin.")
 		return
 	}
-	installed, err := claudePluginInstalled(ctx, claude, pluginID)
+	installed, err := claudePluginInstalled(ctx, claude, pluginID, nil)
 	if err != nil {
 		fmt.Fprintf(out, "Could not check Claude Code plugins: %v. Skipping installation.\n", err)
 		return
@@ -327,9 +351,17 @@ func offerClaude(ctx context.Context, cfg config.Config, checkout, binDir string
 	if installed {
 		fmt.Fprintln(out, "The Claude Code plugin is already installed.")
 	} else {
+		receipt, err := checkoutPluginReceipt(binDir)
+		if err != nil {
+			fmt.Fprintf(out, "Could not record this checkout's Claude Code plugin installation: %v\n", err)
+			return
+		}
 		cmd := exec.CommandContext(ctx, claude, install...)
 		cmd.Stdout, cmd.Stderr = out, out
 		if err := cmd.Run(); err != nil {
+			if receipt != "" {
+				_ = os.Remove(receipt)
+			}
 			fmt.Fprintf(out, "Claude Code plugin installation failed: %v\n", err)
 			return
 		}
@@ -341,8 +373,10 @@ func offerClaude(ctx context.Context, cfg config.Config, checkout, binDir string
 	}
 }
 
-func claudePluginInstalled(ctx context.Context, claude, pluginID string) (bool, error) {
-	raw, err := exec.CommandContext(ctx, claude, "plugin", "list", "--json").Output()
+func claudePluginInstalled(ctx context.Context, claude, pluginID string, env []string) (bool, error) {
+	cmd := exec.CommandContext(ctx, claude, "plugin", "list", "--json")
+	cmd.Env = env
+	raw, err := cmd.Output()
 	if err != nil {
 		return false, err
 	}

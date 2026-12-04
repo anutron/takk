@@ -34,7 +34,7 @@ func main() {
 	}
 
 	switch args[0] {
-	case "serve", "token", "decide", "mcp", "init", "quickstart", "status", "stop", "demo":
+	case "serve", "token", "decide", "mcp", "init", "quickstart", "start", "status", "stop", "service", "uninstall", "demo":
 		if err := run(args); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
@@ -53,9 +53,13 @@ func run(args []string) error {
 	defer stop()
 	switch args[0] {
 	case "quickstart":
-		return quickstartCommand(ctx, args[1:], os.Stdout, os.Stderr)
-	case "status", "stop":
+		return quickstartCommand(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr)
+	case "start", "status", "stop":
 		return lifecycleCommand(ctx, args[0], args[1:], os.Stdout, os.Stderr)
+	case "service":
+		return serviceCommand(ctx, args[1:], os.Stdout, os.Stderr)
+	case "uninstall":
+		return uninstallCommand(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "demo":
 		return demoCommand(ctx, args[1:], os.Stdout, os.Stderr)
 	}
@@ -106,8 +110,11 @@ func openBoardService(ctx context.Context, cfg config.Config) (*board.Service, f
 func printHelp() {
 	fmt.Printf("Usage: %s <command> [options]\n\n", brand.Name)
 	fmt.Println("  quickstart  Set up and open the local board")
+	fmt.Println("  start       Start the local server")
 	fmt.Println("  status      Show local server status")
 	fmt.Println("  stop        Stop the local server")
+	fmt.Println("  service     Manage the macOS LaunchAgent")
+	fmt.Println("  uninstall   Remove a quickstart checkout installation")
 	fmt.Println("  demo        Remove the quickstart example board with --reset")
 	fmt.Println("  serve     Run the board service")
 	fmt.Println("  init      Register an agent for this project and write its credential file")

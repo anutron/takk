@@ -15,12 +15,12 @@ The checkout script, CLI quickstart, and Claude Code quickstart SHALL share ques
 
 ### Requirement: Detached local service
 
-Quickstart SHALL start a user-owned detached service on 127.0.0.1, record its PID and log in the data directory and wait for health. The CLI SHALL provide status and a graceful stop scoped to the local service for that directory.
+Quickstart SHALL start or reuse a user-owned server on 127.0.0.1, record its PID and log in the data directory and wait for health. Quickstart SHALL use detached operation when no LaunchAgent owns the selected server and SHALL start or reuse the launchd job when the selected server is registered as a service. The CLI SHALL provide status and graceful stop scoped to the local server for that data directory.
 
 #### Scenario: Stop after the setup command exits
 
 - **WHEN** the operator runs stop against the data directory after quickstart exits
-- **THEN** the managed service stops and the existing data remains available for the next start.
+- **THEN** the local server stops and the existing data remains available for the next start.
 
 #### Scenario: Another service occupies the port
 
@@ -33,7 +33,7 @@ Quickstart SHALL create a dedicated demo board by default with one explanatory d
 
 #### Scenario: Headless non-interactive setup
 
-- **WHEN** setup runs with `--no-browser`
+- **WHEN** setup runs without a terminal and with `--no-browser`
 - **THEN** setup provisions without prompts and prints a one-use review URL.
 
 #### Scenario: Opt out of the demo
@@ -43,12 +43,12 @@ Quickstart SHALL create a dedicated demo board by default with one explanatory d
 
 ### Requirement: Client and preference guidance
 
-Quickstart SHALL complete without an installation prompt. It SHALL provide the install and uninstall instructions, Claude launch guidance, Codex docs path, preference file, start and stop commands and log path.
+Quickstart SHALL complete without a Claude Code plugin installation prompt. It SHALL provide the install and uninstall instructions, Claude launch guidance, Codex docs path, preference file, start and stop commands and log path.
 
 #### Scenario: Quickstart with Claude Code
 
 - **WHEN** quickstart runs inside an installed Claude Code plugin
-- **THEN** it provisions the local board without requesting installation consent.
+- **THEN** it provisions the local board without requesting installation consent in the terminal.
 
 #### Scenario: Respond to the Claude plugin offer
 
