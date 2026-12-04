@@ -48,9 +48,23 @@ MCP SHALL expose the enabled kind catalog and current usage guidance for an acce
 
 ### Requirement: Local MCP transports
 
-The daemon SHALL expose authenticated Streamable HTTP at `/mcp` on the shared loopback listener. The `mcp` subcommand SHALL proxy stdio tool discovery and calls to the running daemon. The proxy SHALL read its bearer token from the product-prefixed `TOKEN` environment variable.
+The daemon SHALL expose authenticated Streamable HTTP at `/mcp` on the shared loopback listener. The `mcp` subcommand SHALL proxy stdio tool discovery and calls to the running daemon. The proxy SHALL read its bearer token from the product-prefixed `TOKEN` environment variable. When that variable is unset, it SHALL read the token file named by the product-prefixed `TOKEN_FILE` variable, or else the project token file that `init` wrote for the current directory's project.
 
 #### Scenario: A stdio agent posts an item
 
 - **WHEN** A stdio client forwards an authorized post and an HTTP client lists that board
 - **THEN** Both clients see the same persisted item and authorization rules
+
+### Requirement: Local agent credential bootstrap
+
+The `init` subcommand SHALL register an agent principal for a project and write a new scoped credential for it to a private file under the data directory, without printing the secret or placing it in any tracked file. The project name SHALL default to the current directory's base name reduced to a valid identifier, and an explicit project flag SHALL override it. Running `init` again for the same project SHALL issue a replacement credential without changing the principal's registration. Project token files SHALL be readable only by the current user.
+
+#### Scenario: A project gets a credential
+
+- **WHEN** An operator runs `init` for a project in a clean data directory
+- **THEN** A mode 0600 token file for that project exists, the agent principal can resolve its project board, and the secret was not printed
+
+#### Scenario: A stdio proxy finds the project file
+
+- **WHEN** The proxy starts in that project's directory with no token variable set
+- **THEN** It authenticates with the project token file

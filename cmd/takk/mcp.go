@@ -2,12 +2,10 @@ package main
 
 import (
 	"context"
-	"fmt"
 	"net/http"
 	"os"
 
 	"github.com/anutron/takk/internal/board"
-	"github.com/anutron/takk/internal/brand"
 	"github.com/anutron/takk/internal/config"
 	"github.com/anutron/takk/internal/mcp"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
@@ -21,10 +19,13 @@ func init() {
 }
 
 func runMCP(ctx context.Context, cfg config.Config) error {
-	env := brand.EnvPrefix() + "TOKEN"
-	secret := os.Getenv(env)
-	if secret == "" {
-		return fmt.Errorf("%s must contain a board bearer token", env)
+	cwd, err := os.Getwd()
+	if err != nil {
+		return err
+	}
+	secret, err := resolveToken(cfg, os.Getenv, cwd)
+	if err != nil {
+		return err
 	}
 	return mcp.Proxy(ctx, cfg.Address(), secret, &sdk.StdioTransport{})
 }

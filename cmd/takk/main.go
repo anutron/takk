@@ -34,14 +34,14 @@ func main() {
 	}
 
 	switch args[0] {
-	case "serve", "token", "decide", "mcp":
+	case "serve", "token", "decide", "mcp", "init":
 		if err := run(args); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
 	}
-	fmt.Fprintf(os.Stderr, "usage: %s [serve | token | decide | mcp | --help | --version]\n", brand.Name)
+	fmt.Fprintf(os.Stderr, "usage: %s [serve | init | token | decide | mcp | --help | --version]\n", brand.Name)
 	os.Exit(2)
 }
 
@@ -76,12 +76,20 @@ func run(args []string) error {
 	if args[0] == "serve" {
 		return runServer(ctx, cfg, service)
 	}
+	if args[0] == "init" {
+		cwd, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		return initCommand(ctx, cfg, service, cwd, args[1:], os.Stdout, os.Stderr)
+	}
 	return tokenCommand(ctx, service, args[1:], os.Stdout, os.Stderr)
 }
 
 func printHelp() {
-	fmt.Printf("Usage: %s [serve | token | decide | mcp | --help | --version]\n\n", brand.Name)
+	fmt.Printf("Usage: %s [serve | init | token | decide | mcp | --help | --version]\n\n", brand.Name)
 	fmt.Println("  serve     Run the board service")
+	fmt.Println("  init      Register an agent for this project and write its credential file")
 	fmt.Println("  token     Manage local credentials with create, list or revoke")
 	fmt.Println("  decide    Print a one-time URL for reviewing one or more boards")
 	fmt.Println("  mcp       Proxy MCP over stdio to the running board service")

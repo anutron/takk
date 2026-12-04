@@ -49,6 +49,11 @@ The Claude Code plugin SHALL bundle MCP configuration, board skills and a mod wi
 - **WHEN** A poll returns a pending answer while the composer contains input
 - **THEN** The mod preserves the input and waits until the composer can safely receive a fixed hint
 
+#### Scenario: One answer is polled repeatedly
+
+- **WHEN** A pending notice stays unacknowledged across several polls
+- **THEN** The mod wakes the session at most once for that notice ID and leaves acknowledgment to the agent
+
 #### Scenario: A reload races a poll
 
 - **WHEN** An old poll returns after a new mod instance starts

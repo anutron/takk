@@ -22,6 +22,8 @@ Keep this OpenSpec change active across the build PRs. Archive it in the final i
 - [ ] 3.3 Wire safe idle wake, poll backoff, boot fencing and inbox catch-up. Exercise typed input, dialogs, reload, reconnect and the Thanx managed plugin.
 - [ ] 3.4 Exercise on-demand and turn-end MCP pull in manually launched Codex and other supported hosts. Document acknowledgment and next-pull behavior.
 
+Stage 3a progress, not yet checked off: the plugin, skills, mod, `init` credential bootstrap and Codex docs are built and tested offline, with the mod validated by `claude plugin validate` and `claude plugin test`. 3.1 still needs a review in a live Claude Code session at regular and narrow widths. 3.2 still needs a fresh installation after the repository transfer. 3.3 still needs live typed-input, dialog, reload and managed-plugin exercises. 3.4 needs a manual Codex run.
+
 ## 4. P2 standalone trials and Argus integration readiness
 
 - [ ] 4.1 Trial hosted browser, REST, generic MCP, Claude plugin/mod and standalone Codex paths. Compare credential setup, ownership modes and manual overrides.
