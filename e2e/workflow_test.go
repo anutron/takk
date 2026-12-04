@@ -301,7 +301,14 @@ func TestStandaloneWorkflow(t *testing.T) {
 		{"kind": "trial/check", "subject": "Verify the custom kind", "body": "Review the result.", "fields": args{"detail": "All checks ran"}},
 	} {
 		item := call[board.Item](t, proxy, "board_post", input)
-		if item.Kind != input["kind"] || item.BoardID != f.boardID || item.KindVersion != 1 {
+		wantVersion := 1
+		switch item.Kind {
+		case "fyi":
+			wantVersion = 2
+		case "todo":
+			wantVersion = 3
+		}
+		if item.Kind != input["kind"] || item.BoardID != f.boardID || item.KindVersion != wantVersion {
 			t.Fatalf("post returned wrong kind, board or version: %+v", item)
 		}
 	}

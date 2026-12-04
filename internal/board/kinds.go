@@ -51,16 +51,18 @@ const (
 )
 
 type Transition struct {
-	Key              string   `json:"key"`
-	From             string   `json:"from"`
-	To               string   `json:"to"`
-	Roles            []Role   `json:"roles"`
-	Feedback         Feedback `json:"feedback"`
-	OptionsField     string   `json:"options_field,omitempty"`
-	AssigneeOnly     bool     `json:"assignee_only,omitempty"`
-	StampStart       bool     `json:"stamp_start,omitempty"`
-	AllowAnnotations bool     `json:"allow_annotations,omitempty"`
-	RequireFeedback  bool     `json:"require_feedback,omitempty"`
+	Key          string   `json:"key"`
+	From         string   `json:"from"`
+	To           string   `json:"to"`
+	Roles        []Role   `json:"roles"`
+	Feedback     Feedback `json:"feedback"`
+	OptionsField string   `json:"options_field,omitempty"`
+	AssigneeOnly bool     `json:"assignee_only,omitempty"`
+	// AgentAuthorOrAssigneeOnly limits agents to work they authored or are assigned.
+	AgentAuthorOrAssigneeOnly bool `json:"agent_author_or_assignee_only,omitempty"`
+	StampStart                bool `json:"stamp_start,omitempty"`
+	AllowAnnotations          bool `json:"allow_annotations,omitempty"`
+	RequireFeedback           bool `json:"require_feedback,omitempty"`
 	// SilentRoles suppresses a notice while retaining the transition's feedback validation.
 	SilentRoles []Role `json:"silent_roles,omitempty"`
 }
@@ -226,7 +228,27 @@ func (k Kind) validate() error {
 	return nil
 }
 
-func presets(key string) (Kind, bool) {
+func presetVersion(key string) int {
+	switch key {
+	case "decision", "fyi":
+		return 2
+	case "todo":
+		return 3
+	case "action":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func presets(key string, version int) (Kind, bool) {
+	latest := presetVersion(key)
+	if version == 0 {
+		version = latest
+	}
+	if version < 1 || version > latest {
+		return Kind{}, false
+	}
 	human := []Role{Human}
 	workers := []Role{Agent, Integration, Human}
 	assignedWorker := []Role{Agent, Integration}
@@ -234,18 +256,25 @@ func presets(key string) (Kind, bool) {
 	comment := func(state string) Transition {
 		return Transition{Key: "comment", From: state, To: state, Roles: human, Feedback: FeedbackComment}
 	}
-	k := Kind{Key: key, Version: 1, Initial: "open", UnreadOnEdit: true, States: []State{{Key: "open"}, {Key: "resolved", Terminal: true}}, Transitions: []Transition{comment("open")}}
+	k := Kind{Key: key, Version: version, Initial: "open", UnreadOnEdit: true, States: []State{{Key: "open"}, {Key: "resolved", Terminal: true}}, Transitions: []Transition{comment("open")}}
 	switch key {
 	case "decision":
 		k.Label, k.Purpose = "Decision", "Ask for a human choice that determines how work proceeds."
 		k.Fields = []Field{{Key: "options", Label: "Options", Type: FieldOptions}}
-		k.Transitions = append(k.Transitions,
-			Transition{Key: "answer", From: "open", To: "resolved", Roles: human, Feedback: FeedbackAnswer, OptionsField: "options"},
-			Transition{Key: "dismiss", From: "open", To: "resolved", Roles: workers, Feedback: FeedbackTransition, SilentRoles: nonHuman})
+		k.Transitions = append(k.Transitions, Transition{Key: "answer", From: "open", To: "resolved", Roles: human, Feedback: FeedbackAnswer, OptionsField: "options"})
+		if version >= 2 {
+			k.Transitions = append(k.Transitions, Transition{Key: "dismiss", From: "open", To: "resolved", Roles: workers,
+				Feedback: FeedbackTransition, SilentRoles: nonHuman, AgentAuthorOrAssigneeOnly: true})
+		}
 	case "fyi":
 		k.Label, k.Purpose = "FYI", "Surface information the human should see."
-		k.Transitions = append(k.Transitions,
-			Transition{Key: "dismiss", From: "open", To: "resolved", Roles: workers, Feedback: FeedbackTransition, SilentRoles: []Role{Human, Agent, Integration, Administrator}},
+		dismiss := Transition{Key: "dismiss", From: "open", To: "resolved", Roles: human, Feedback: FeedbackSilent}
+		if version >= 2 {
+			dismiss.Roles = workers
+			dismiss.Feedback = FeedbackTransition
+			dismiss.SilentRoles = []Role{Human, Agent, Integration, Administrator}
+		}
+		k.Transitions = append(k.Transitions, dismiss,
 			Transition{Key: "comment_and_dismiss", From: "open", To: "resolved", Roles: human, Feedback: FeedbackTransition, AllowAnnotations: true, RequireFeedback: true})
 	case "action", "todo":
 		k.Fields = []Field{{Key: "trigger", Label: "Trigger", Type: FieldText, MaxBytes: 1024}, {Key: "trigger_pending", Label: "Trigger pending", Type: FieldBoolean}}
@@ -256,14 +285,22 @@ func presets(key string) (Kind, bool) {
 			k.Fields = append(k.Fields, Field{Key: "blocking", Label: "Blocking", Type: FieldBoolean, Required: true}, Field{Key: "command", Label: "Command", Type: FieldText, MaxBytes: 16384})
 		} else {
 			k.Label, k.Purpose = "Todo", "Track future work and its readiness or trigger."
+			if version >= 2 {
+				k.Fields = append(k.Fields, Field{Key: "command", Label: "Command", Type: FieldText, MaxBytes: 16384})
+			}
 			k.Quiet = true
 			k.States = append(k.States, State{Key: "started"})
+			done.From, done.Roles = "started", assignedWorker
+			if version >= 3 {
+				done.AssigneeOnly = false
+				done.AgentAuthorOrAssigneeOnly = true
+			}
+			dropped := done
+			dropped.Key = "dropped"
 			k.Transitions = append(k.Transitions,
 				Transition{Key: "start", From: "open", To: "started", Roles: human, Feedback: FeedbackTransition, StampStart: true},
 				Transition{Key: "dropped", From: "open", To: "resolved", Roles: workers, Feedback: FeedbackTransition, AssigneeOnly: true},
-				comment("started"),
-				Transition{Key: "done", From: "started", To: "resolved", Roles: assignedWorker, Feedback: FeedbackTransition},
-				Transition{Key: "dropped", From: "started", To: "resolved", Roles: assignedWorker, Feedback: FeedbackTransition})
+				comment("started"), done, dropped)
 		}
 	default:
 		return Kind{}, false
@@ -272,16 +309,8 @@ func presets(key string) (Kind, bool) {
 }
 
 func (s *Service) loadKind(ctx context.Context, tx *sql.Tx, key string, version int) (Kind, error) {
-	if k, ok := presets(key); ok {
-		if key == "todo" && version == 2 {
-			k.Version = 2
-			k.Fields = append(k.Fields, Field{Key: "command", Label: "Command", Type: FieldText, MaxBytes: 16384})
-			return k, nil
-		}
-		if version == 0 || version == 1 {
-			return k, nil
-		}
-		return Kind{}, ErrNotFound
+	if k, ok := presets(key, version); ok {
+		return k, nil
 	}
 	var raw string
 	err := tx.QueryRowContext(ctx, `SELECT definition FROM kinds WHERE namespace=? AND key=? AND (?=0 OR version=?) ORDER BY version DESC LIMIT 1`, s.settings().Namespace, key, version, version).Scan(&raw)
@@ -324,18 +353,10 @@ func (s *Service) PublishKind(ctx context.Context, cred Credential, k Kind) (Kin
 	})
 }
 
-func (s *Service) kindForBoard(ctx context.Context, tx *sql.Tx, mode OwnershipMode, key string) (Kind, error) {
-	version := 0
-	if mode == onboardingMode && key == "todo" {
-		version = 2
-	}
-	return s.loadKind(ctx, tx, key, version)
-}
-
-func (s *Service) kindCatalog(ctx context.Context, tx *sql.Tx, mode OwnershipMode, keys []string) ([]Kind, error) {
+func (s *Service) kindCatalog(ctx context.Context, tx *sql.Tx, keys []string) ([]Kind, error) {
 	kinds := make([]Kind, 0, len(keys))
 	for _, key := range keys {
-		k, err := s.kindForBoard(ctx, tx, mode, key)
+		k, err := s.loadKind(ctx, tx, key, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -363,7 +384,7 @@ func (s *Service) Kinds(ctx context.Context, cred Credential, boardID int64) ([]
 		if err != nil {
 			return nil, err
 		}
-		return s.kindCatalog(ctx, tx, b.Mode, keys)
+		return s.kindCatalog(ctx, tx, keys)
 	})
 }
 

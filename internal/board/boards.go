@@ -313,14 +313,13 @@ func (s *Service) SetBoardKinds(ctx context.Context, cred Credential, id int64, 
 		if a.boardID != 0 {
 			return nil, ErrForbidden
 		}
-		b, err := s.boardFor(ctx, tx, a, id)
-		if err != nil {
+		if _, err := s.boardFor(ctx, tx, a, id); err != nil {
 			return nil, err
 		}
 		if !validKindList(keys) {
 			return nil, ErrInvalid
 		}
-		kinds, err := s.kindCatalog(ctx, tx, b.Mode, keys)
+		kinds, err := s.kindCatalog(ctx, tx, keys)
 		if err != nil {
 			return nil, err
 		}

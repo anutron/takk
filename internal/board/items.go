@@ -215,7 +215,7 @@ func (s *Service) enabledKind(ctx context.Context, tx *sql.Tx, b boardRecord, ke
 	if !slices.Contains(keys, key) {
 		return Kind{}, fmt.Errorf("%w: kind is not enabled", ErrInvalid)
 	}
-	return s.kindForBoard(ctx, tx, b.Mode, key)
+	return s.loadKind(ctx, tx, key, 0)
 }
 
 func sameFields(left, right map[string]json.RawMessage, ignore string) bool {
@@ -238,6 +238,36 @@ func checkRevision(i Item, expected int64) error {
 		return ErrConflict
 	}
 	return nil
+}
+
+func checkGeneration(i Item, expected *int64) error {
+	if expected == nil {
+		return nil
+	}
+	if *expected < 0 {
+		return ErrInvalid
+	}
+	if *expected != i.StorageGeneration {
+		return ErrConflict
+	}
+	return nil
+}
+
+func protectedFieldsChanged(k Kind, before, after map[string]json.RawMessage) bool {
+	for _, field := range k.Fields {
+		if field.IntegrationOnly && !bytes.Equal(before[field.Key], after[field.Key]) {
+			return true
+		}
+	}
+	return false
+}
+
+func setItemFields(i *Item, before, after Kind, fields map[string]json.RawMessage) {
+	if protectedFieldsChanged(before, i.Fields, fields) ||
+		(before.Key != after.Key || before.Version != after.Version) && protectedFieldsChanged(after, i.Fields, fields) {
+		i.StorageGeneration++
+	}
+	i.Fields = fields
 }
 
 func setRevision(i *Item, now time.Time, a access, actor string) {
@@ -265,8 +295,11 @@ func (s *Service) Update(ctx context.Context, cred Credential, id, expected int6
 			return Item{}, err
 		}
 		rekind := input.Kind != "" && input.Kind != i.Kind
-		integrationUpdate := input.Kind != "" || input.ForceRefresh || input.IntegrationOnlyUpdate
-		if integrationUpdate && !a.isIntegration() || !integrationUpdate && !canEdit(a, i, actor) {
+		integrationUpdate := input.Kind != "" || input.ForceRefresh || input.IntegrationOnlyUpdate || input.ExpectedGeneration != nil
+		if integrationUpdate && !a.isIntegration() {
+			return Item{}, ErrForbidden
+		}
+		if !input.IntegrationOnlyUpdate && !canEdit(a, i, actor) {
 			return Item{}, ErrForbidden
 		}
 		if err := checkRevision(i, expected); err != nil {
@@ -275,25 +308,27 @@ func (s *Service) Update(ctx context.Context, cred Credential, id, expected int6
 		if i.Terminal {
 			return Item{}, ErrClosed
 		}
+		if err := checkGeneration(i, input.ExpectedGeneration); err != nil {
+			return Item{}, err
+		}
+		current, err := s.loadKind(ctx, tx, i.Kind, i.KindVersion)
+		if err != nil {
+			return Item{}, err
+		}
 		if input.IntegrationOnlyUpdate {
-			return s.updateIntegrationFields(ctx, tx, a, i, input)
+			return s.updateIntegrationFields(ctx, tx, a, i, current, input)
 		}
-		if input.ExpectedGeneration != nil {
-			return Item{}, ErrInvalid
-		}
-		var k Kind
+		k := current
 		existing := i.Fields
 		if rekind {
-			if i.StartedAt != nil {
+			if i.StartedAt != nil || i.State != current.Initial {
 				return Item{}, ErrInvalid
 			}
 			k, err = s.enabledKind(ctx, tx, b, input.Kind)
+			if err != nil {
+				return Item{}, err
+			}
 			existing = nil
-		} else {
-			k, err = s.loadKind(ctx, tx, i.Kind, i.KindVersion)
-		}
-		if err != nil {
-			return Item{}, err
 		}
 		if err := checkPatch(a, k, input.Fields); err != nil {
 			return Item{}, err
@@ -320,7 +355,8 @@ func (s *Service) Update(ctx context.Context, cred Credential, id, expected int6
 			ignore = "trigger_pending"
 		}
 		material := rekind || input.ForceRefresh || subject != i.Subject || body != i.Body || !sameFields(fields, i.Fields, ignore)
-		i.Subject, i.Body, i.Fields = subject, body, fields
+		i.Subject, i.Body = subject, body
+		setItemFields(&i, current, k, fields)
 		if rekind {
 			i.Kind, i.KindVersion, i.State = k.Key, k.Version, k.Initial
 		}
@@ -338,17 +374,10 @@ func (s *Service) Update(ctx context.Context, cred Credential, id, expected int6
 	})
 }
 
-func (s *Service) updateIntegrationFields(ctx context.Context, tx *sql.Tx, a access, i Item, input UpdateInput) (Item, error) {
-	if input.ExpectedGeneration == nil || *input.ExpectedGeneration < 0 || len(input.Fields) == 0 ||
+func (s *Service) updateIntegrationFields(ctx context.Context, tx *sql.Tx, a access, i Item, k Kind, input UpdateInput) (Item, error) {
+	if input.ExpectedGeneration == nil || len(input.Fields) == 0 ||
 		input.Subject != nil || input.Body != nil || input.Kind != "" || input.ForceRefresh {
 		return Item{}, ErrInvalid
-	}
-	if *input.ExpectedGeneration != i.StorageGeneration {
-		return Item{}, ErrConflict
-	}
-	k, err := s.loadKind(ctx, tx, i.Kind, i.KindVersion)
-	if err != nil {
-		return Item{}, err
 	}
 	if err := checkIntegrationPatch(a, k, input.Fields); err != nil {
 		return Item{}, err
@@ -360,8 +389,7 @@ func (s *Service) updateIntegrationFields(ctx context.Context, tx *sql.Tx, a acc
 	if sameFields(fields, i.Fields, "") {
 		return i, nil
 	}
-	i.Fields = fields
-	i.StorageGeneration++
+	setItemFields(&i, k, k, fields)
 	return i, s.saveItem(ctx, tx, a, i, i.Revision, "updated", time.Now().UTC())
 }
 
@@ -381,6 +409,10 @@ func (s *Service) MigrateItem(ctx context.Context, cred Credential, id, expected
 		if version <= i.KindVersion {
 			return Item{}, ErrInvalid
 		}
+		current, err := s.loadKind(ctx, tx, i.Kind, i.KindVersion)
+		if err != nil {
+			return Item{}, err
+		}
 		k, err := s.loadKind(ctx, tx, i.Kind, version)
 		if err != nil {
 			return Item{}, err
@@ -397,7 +429,8 @@ func (s *Service) MigrateItem(ctx context.Context, cred Credential, id, expected
 			return Item{}, err
 		}
 		now := time.Now().UTC()
-		i.KindVersion, i.Fields = version, fields
+		setItemFields(&i, current, k, fields)
+		i.KindVersion = version
 		setRevision(&i, now, a, a.ID)
 		if k.UnreadOnEdit {
 			i.Read = false

@@ -58,6 +58,12 @@ func TestTaskProjectionThroughClientAndRestart(t *testing.T) {
 	if observed.Revision != item.Revision || !observed.UpdatedAt.Equal(item.UpdatedAt) || observed.StorageGeneration != item.StorageGeneration+1 {
 		t.Fatalf("evidence changed the authored version: %+v", observed)
 	}
+	normal := client.UpdateItemRequest{ExpectedRevision: item.Revision, UpdateInput: client.UpdateInput{
+		ExpectedGeneration: &item.StorageGeneration, Fields: map[string]json.RawMessage{"evidence": json.RawMessage(`{"merged":false}`)},
+	}}
+	if _, err := admin.UpdateItem(ctx, item.ID, normal); err == nil {
+		t.Fatal("normal edit overwrote a newer evidence observation")
+	}
 	closeAction := client.Response{
 		ItemID: item.ID, ExpectedRevision: item.Revision, ActionID: "release-done", Action: "done",
 		ExpectedGeneration: &item.StorageGeneration,
@@ -75,11 +81,19 @@ func TestTaskProjectionThroughClientAndRestart(t *testing.T) {
 		t.Fatalf("close drafted before evidence: %+v", closed)
 	}
 	finished := closed.Receipt.Item
-	if !finished.Terminal || string(finished.Fields["state"]) != `"done"` || finished.Fields["blocker"] != nil ||
+	if !finished.Terminal || finished.StorageGeneration != observed.StorageGeneration+1 ||
+		string(finished.Fields["state"]) != `"done"` || finished.Fields["blocker"] != nil ||
 		string(finished.Fields["allow_no_ci"]) != "false" || string(finished.Fields["evidence"]) != `{"merged":true}` {
 		t.Fatalf("closed task projection: %+v", finished)
 	}
 	drop := post("Obsolete")
+	normal.ExpectedRevision = drop.Revision
+	normal.ExpectedGeneration = &drop.StorageGeneration
+	edited := parityValue(admin.UpdateItem(ctx, drop.ID, normal))
+	if edited.StorageGeneration != drop.StorageGeneration+1 || edited.Revision != drop.Revision+1 {
+		t.Fatalf("normal edit did not advance both versions: %+v", edited)
+	}
+	drop = edited
 	droppedAction := client.Response{ItemID: drop.ID, ExpectedRevision: drop.Revision, ActionID: "drop", Action: "dropped",
 		Fields: map[string]json.RawMessage{"allow_no_ci": json.RawMessage("false")}}
 	if rejected := parityValue(admin.Respond(ctx, team.ID, []client.Response{droppedAction})).Results[0]; rejected.Outcome != "invalid" {

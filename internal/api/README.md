@@ -48,9 +48,10 @@ a definition's `key` and `version` in that page.
 Kind fields marked `integration_only` require an administrator or integration
 for writes. A `json` field supports up to 64 KiB of structured data.
 
-Administrators and integrations can change the `kind` of an open, unstarted
-item to a kind enabled on the item's board. The supplied fields replace the
-existing fields and the item pins the enabled definition's latest version.
+Administrators and integrations with edit access can change the `kind` of an
+open, unstarted item in its initial state to a kind enabled on the item's
+board. The supplied fields replace the existing fields and the item pins
+the enabled definition's latest version.
 `force_refresh: true` advances the revision and clears read even if the
 item's content is identical.
 
@@ -58,7 +59,9 @@ item's content is identical.
 `expected_generation` from the item's `storage_generation` (zero when
 omitted) and the current authored `expected_revision`. A successful change
 advances the storage generation and emits an updated event. The authored
-revision, timestamp and read state stay intact.
+revision, timestamp and read state stay intact. Administrators and
+integrations can also supply `expected_generation` on ordinary edits.
+Every change to a protected field advances the generation.
 
 Imported items supply their original positive `id`, `board_id`, pinned
 `kind_version`, `resolved_by_role` when known, and other historical item fields. Use the state from the
@@ -72,8 +75,10 @@ Each batch action carries `action_id`, `item_id`, `expected_revision`, and
 `actor`. The action must match a transition in the item's pinned kind.
 Administrators and integrations can include a protected `fields` patch on a
 terminal transition and guard it with `expected_generation`. Kind authors can use `silent_roles` to suppress feedback
-notices for specific roles. Decision and FYI dismissal accepts notes up to
-64 KiB. Decision dismissal notifies the recipient when a human dismisses it.
+notices for specific roles. Decision and FYI version 2 dismissal accepts
+notes up to 64 KiB. Decision dismissal notifies the recipient when a human
+dismisses it. Agents can dismiss a decision or close a started todo on the
+latest presets when they authored the item or are assigned to it.
 
 On responses and attention requests, administrators and integrations with
 delegation and response grants can supply `as_human` with a registered human

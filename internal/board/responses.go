@@ -93,12 +93,8 @@ func reject(r ResponseResult, err error) (ResponseResult, *acceptedFeedback, err
 
 func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a, caller access, boardID int64, response Response, now time.Time) (ResponseResult, *acceptedFeedback, error) {
 	out := ResponseResult{ActionID: response.ActionID, ItemID: response.ItemID}
-	noteLimit := 4096
-	if response.Action == "dismiss" {
-		noteLimit = 64 * 1024
-	}
 	if !identifier.MatchString(response.ActionID) || !kindPart.MatchString(response.Action) || response.ItemID <= 0 || response.ExpectedRevision <= 0 ||
-		!validText(response.Choice, 4096, false) || !validText(response.Note, noteLimit, false) || !ValidBoardAnnotationEnvelope(response.Annotations) {
+		!validText(response.Choice, 4096, false) || !validText(response.Note, 64*1024, false) || !ValidBoardAnnotationEnvelope(response.Annotations) {
 		return reject(out, ErrInvalid)
 	}
 	actor, err := actorFor(ctx, tx, a, response.Actor)
@@ -159,7 +155,14 @@ func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a, caller acces
 	if !ok {
 		return reject(out, fmt.Errorf("%w: unsupported transition", ErrInvalid))
 	}
+	extendedDismissNote := tr.Key == "dismiss" && k.Version >= 2 && (k.Key == "decision" || k.Key == "fyi")
+	if len(response.Note) > 4096 && !extendedDismissNote {
+		return reject(out, ErrInvalid)
+	}
 	if a.Role != Administrator && (!slices.Contains(tr.Roles, a.Role) || tr.AssigneeOnly && a.Role != Human && i.Assignee != actor) {
+		return reject(out, ErrForbidden)
+	}
+	if a.Role == Agent && tr.AgentAuthorOrAssigneeOnly && i.Author != actor && i.AuthorPrincipal != a.ID && i.Assignee != actor {
 		return reject(out, ErrForbidden)
 	}
 	annotations, outcomes, valid := validateBoardAnnotations(i, k, response.Annotations)
@@ -174,6 +177,10 @@ func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a, caller acces
 		switch response.Action {
 		case "start", "done", "dropped":
 			return reject(out, ErrForbidden)
+		case "dismiss":
+			if k.Key == "decision" {
+				return reject(out, ErrForbidden)
+			}
 		case "answer":
 			if err := validateSetupAnswer(i, response); err != nil {
 				return reject(out, err)
@@ -189,14 +196,9 @@ func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a, caller acces
 		if err := checkIntegrationPatch(caller, k, response.Fields); err != nil {
 			return reject(out, err)
 		}
-		if response.ExpectedGeneration != nil {
-			if *response.ExpectedGeneration < 0 {
-				return reject(out, ErrInvalid)
-			}
-			if *response.ExpectedGeneration != i.StorageGeneration {
-				out.Item = &i
-				return reject(out, ErrConflict)
-			}
+		if err := checkGeneration(i, response.ExpectedGeneration); err != nil {
+			out.Item = &i
+			return reject(out, err)
 		}
 	}
 	if len(response.Fields) > 0 {
@@ -207,7 +209,7 @@ func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a, caller acces
 			}
 			return out, nil, err
 		}
-		i.Fields = fields
+		setItemFields(&i, k, k, fields)
 	}
 	originalUpdatedAt := i.UpdatedAt
 	result := "transitioned"

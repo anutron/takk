@@ -43,13 +43,18 @@ The service SHALL persist stable item and board IDs, kind version, subject and b
 
 ### Requirement: Preset transitions
 
-Decision SHALL support free-text or structured answers, including a required note for an alternate choice when configured, non-resolving comments and dismissal. FYI SHALL support read, comment and silent dismiss. Action SHALL support defer and done. Todo SHALL support readiness or trigger metadata, human start and done or dropped. Started todos SHALL remain open for an authorized agent, integration or administrator to resolve. Human decision dismissals SHALL create a notice. Other decision dismissals SHALL be silent. Command and trigger fields SHALL be descriptive.
+Decision SHALL support free-text or structured answers, including a required note for an alternate choice when configured, and non-resolving comments. Its latest version SHALL also support dismissal, with a notice for human dismissal. An agent SHALL be able to dismiss only decisions they authored or are assigned. FYI SHALL support read, comment and silent dismiss. Action SHALL support defer and done. Todo SHALL support readiness or trigger metadata, human start and done or dropped. Started todos SHALL remain open. In the latest preset, administrators, integrations and agents who authored the item or are assigned to it SHALL be able to resolve a started todo. Command and trigger fields SHALL be descriptive.
 
 #### Scenario: Starting a todo preserves its work
 
 - **WHEN** A human starts a current, open todo with trigger metadata
 - **THEN** It stays open with a start timestamp and the original trigger
-- **AND** An authorized non-human can resolve it while a human cannot mark it done or dropped
+- **AND** an authoring or assigned agent, integration or administrator can resolve it while a human cannot mark it done or dropped
+
+#### Scenario: New preset versions are released
+
+- **WHEN** a new decision, FYI or todo is posted after an updated preset is published
+- **THEN** the new item uses the latest definition and existing items retain the transitions of their pinned version
 
 #### Scenario: Invalid action outcome
 
