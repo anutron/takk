@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -41,6 +42,7 @@ func TestQuickstart(t *testing.T) {
 		check(t, os.CopyFS(filepath.Join(checkout, name), os.DirFS(filepath.Join(source, name))))
 	}
 	home, data, fakeBin := filepath.Join(root, "home"), filepath.Join(root, "data"), filepath.Join(root, "bin")
+	claudeDir := filepath.Join(home, "claude-profile")
 	check(t, os.Mkdir(home, 0700))
 	check(t, os.Mkdir(fakeBin, 0700))
 	marker := filepath.Join(root, "claude-commands")
@@ -71,7 +73,7 @@ esac
 		binary: filepath.Join(checkout, "bin", brand.Name), project: checkout,
 		origin: "http://" + address.String(), client: &http.Client{Timeout: time.Second},
 		env: []string{"PATH=" + fakeBin + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + home,
-			"XDG_CONFIG_HOME=" + home, "CLAUDE_CONFIG_DIR=" + filepath.Join(home, ".claude"),
+			"XDG_CONFIG_HOME=" + home, "CLAUDE_CONFIG_DIR=" + claudeDir,
 			"CODEX_HOME=" + filepath.Join(home, ".codex"), brand.EnvPrefix() + "PORT=" + fmt.Sprint(address.Port), "CLAUDE_MARKER=" + marker},
 	}
 	dataFlag := "--data-dir=" + data
@@ -187,6 +189,10 @@ esac
 		t.Fatal("status did not explain how to get a fresh review link")
 	}
 	second := run(f.binary, "quickstart", "--yes", "--no-browser", "--install-plugin", dataFlag)
+	claudeSettings := filepath.Join(claudeDir, "settings.json")
+	if _, err := os.Stat(claudeSettings); !os.IsNotExist(err) {
+		t.Fatalf("headless install changed permissions without consent: %v", err)
+	}
 	again, fresh := openLink(second)
 	after, err := os.ReadFile(credentialPath)
 	check(t, err)
@@ -220,7 +226,19 @@ esac
 	f.rest(t, browser, "GET", demoPath+"/items", "", "", 403, nil)
 	f.rest(t, browser, "POST", "/api/v1/human-sessions", "", "", 201, args{"ticket": fresh})
 	f.rest(t, browser, "GET", demoPath+"/items", "", "", 403, nil)
-	projectOutput := run(f.binary, "quickstart", "--yes", "--no-browser", "--no-demo", dataFlag)
+	projectOutput := run(f.binary, "quickstart", "--yes", "--no-browser", "--no-demo", "--offer-claude-permissions", dataFlag)
+	if !strings.Contains(projectOutput, "Board tool permission: awaiting your choice.") {
+		t.Fatal("quickstart did not offer board tool permission to the skill")
+	}
+	const originalSettings = `{"theme":"dark","permissions":{"ask":["Bash(curl:*)"],"allow":["Read"]}}`
+	check(t, os.WriteFile(claudeSettings, []byte(originalSettings), 0600))
+	run(f.binary, "claude-permissions", "allow")
+	settings, err := os.ReadFile(claudeSettings)
+	check(t, err)
+	const rule = "mcp__plugin_takk_takk__*"
+	if !strings.Contains(string(settings), rule) || !strings.Contains(string(settings), "Bash(curl:*)") {
+		t.Fatal("skill consent did not add just the board tool permission")
+	}
 	projectLink, projectTicket := openLink(projectOutput)
 	if projectLink.Query().Get("board") == link.Query().Get("board") {
 		t.Fatal("demo and project share a board")
@@ -263,8 +281,14 @@ esac
 	f.rest(t, f.client, "GET", "/healthz", "", "", 204, nil)
 	check(t, unrelated.Close())
 	run("./start.sh", dataFlag)
+	f.env = slices.DeleteFunc(f.env, func(entry string) bool { return strings.HasPrefix(entry, "CLAUDE_CONFIG_DIR=") })
 	for range 2 {
 		run("./uninstall.sh", dataFlag)
+	}
+	settings, err = os.ReadFile(claudeSettings)
+	check(t, err)
+	if !reflect.DeepEqual(decode[args](t, settings), decode[args](t, []byte(originalSettings))) {
+		t.Fatal("uninstall did not restore the original Claude tool permissions")
 	}
 	for _, path := range []string{f.binary, filepath.Join(home, "installed")} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {

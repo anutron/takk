@@ -2,6 +2,11 @@
 name: quickstart
 description: Set up the local board and open it in the browser.
 disable-model-invocation: true
+allowed-tools:
+  - AskUserQuestion
+  - Bash("${CLAUDE_PLUGIN_ROOT}/scripts/board-cli.sh" quickstart --offer-claude-permissions)
+  - Bash("${CLAUDE_PLUGIN_ROOT}/scripts/board-cli.sh" claude-permissions allow)
+  - Bash("${CLAUDE_PLUGIN_ROOT}/scripts/board-cli.sh" claude-permissions decline)
 ---
 
 Run setup from the current project and report the result printed below. On
@@ -9,4 +14,9 @@ macOS, the **Keep the board running after login?** preference installs a
 per-user login service. The checkout also provides `./quickstart.sh`,
 `./start.sh`, `./stop.sh` and `./uninstall.sh`.
 
-!`"${CLAUDE_PLUGIN_ROOT}/scripts/board-cli.sh" quickstart`
+!`"${CLAUDE_PLUGIN_ROOT}/scripts/board-cli.sh" quickstart --offer-claude-permissions`
+
+If the setup output says the board tool permission is awaiting a choice, use `AskUserQuestion` to ask whether Claude Code may use this plugin's board MCP tools without asking each time. Present **Yes (recommended)** first and **No** second. Wait for the user's answer, then run the corresponding command with Bash:
+
+- Yes: `"${CLAUDE_PLUGIN_ROOT}/scripts/board-cli.sh" claude-permissions allow`
+- No: `"${CLAUDE_PLUGIN_ROOT}/scripts/board-cli.sh" claude-permissions decline`

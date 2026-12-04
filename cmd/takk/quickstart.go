@@ -60,6 +60,7 @@ func quickstartCommand(ctx context.Context, args []string, in *os.File, out, err
 	noBrowser := flags.Bool("no-browser", false, "print the review link")
 	noDemo := flags.Bool("no-demo", false, "open the project board without creating the demo")
 	wantPlugin := flags.Bool("install-plugin", false, "install the Claude Code plugin at user scope")
+	fromSkill := flags.Bool("offer-claude-permissions", false, "report when the Claude quickstart skill should ask about board tool permissions")
 	dataDir := flags.String("data-dir", "", "data directory")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -128,7 +129,12 @@ func quickstartCommand(ctx context.Context, args []string, in *os.File, out, err
 	}
 	binDir := filepath.Dir(executable)
 	checkout := filepath.Dir(binDir)
-	offerClaude(ctx, cfg, checkout, binDir, *wantPlugin, out)
+	pluginInstalled := offerClaude(ctx, cfg, checkout, binDir, *wantPlugin, out)
+	if pluginInstalled || *fromSkill {
+		if err := offerClaudePermission(ctx, in, out, *fromSkill, !*yes); err != nil {
+			fmt.Fprintf(errOut, "Could not configure Claude Code board tool permission: %v\n", err)
+		}
+	}
 
 	fmt.Fprintln(out, "\nNext steps")
 	fmt.Fprintf(out, "  Preferences: %s\n", setup.configFile)
@@ -341,11 +347,11 @@ func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 }
 
-func offerClaude(ctx context.Context, cfg config.Config, checkout, binDir string, requested bool, out io.Writer) {
+func offerClaude(ctx context.Context, cfg config.Config, checkout, binDir string, requested bool, out io.Writer) bool {
 	claude, err := exec.LookPath("claude")
 	if err != nil {
 		fmt.Fprintln(out, "Claude Code CLI unavailable.")
-		return
+		return false
 	}
 	prefix := brand.EnvPrefix()
 	launch := fmt.Sprintf("PATH=%s:\"$PATH\" %sDATA_DIR=%s %sPORT=%d claude",
@@ -359,12 +365,12 @@ func offerClaude(ctx context.Context, cfg config.Config, checkout, binDir string
 	fmt.Fprintf(out, "Uninstall: %s\n", uninstall)
 	if !requested {
 		fmt.Fprintln(out, "For persistent Claude Code installation, rerun quickstart with --install-plugin.")
-		return
+		return false
 	}
 	installed, err := claudePluginInstalled(ctx, claude, pluginID, nil)
 	if err != nil {
 		fmt.Fprintf(out, "Could not check Claude Code plugins: %v. Skipping installation.\n", err)
-		return
+		return false
 	}
 	if installed {
 		fmt.Fprintln(out, "The Claude Code plugin is already installed.")
@@ -372,7 +378,7 @@ func offerClaude(ctx context.Context, cfg config.Config, checkout, binDir string
 		receipt, err := checkoutPluginReceipt(binDir)
 		if err != nil {
 			fmt.Fprintf(out, "Could not record this checkout's Claude Code plugin installation: %v\n", err)
-			return
+			return false
 		}
 		cmd := exec.CommandContext(ctx, claude, install...)
 		cmd.Stdout, cmd.Stderr = out, out
@@ -381,7 +387,7 @@ func offerClaude(ctx context.Context, cfg config.Config, checkout, binDir string
 				_ = os.Remove(receipt)
 			}
 			fmt.Fprintf(out, "Claude Code plugin installation failed: %v\n", err)
-			return
+			return false
 		}
 		fmt.Fprintln(out, "Claude Code plugin installed.")
 	}
@@ -389,6 +395,7 @@ func offerClaude(ctx context.Context, cfg config.Config, checkout, binDir string
 	if installed {
 		fmt.Fprintf(out, "  Uninstall (user scope): %s\n", uninstall)
 	}
+	return true
 }
 
 func claudePluginInstalled(ctx context.Context, claude, pluginID string, env []string) (bool, error) {

@@ -7,6 +7,8 @@ description: Use when you need a human's decision, want to surface information, 
 
 The board is where you leave things for a human and get their answers back. Post to it instead of stopping to ask in chat when the human may not be watching, or when the answer should outlive this session.
 
+Use the board MCP tools for every board operation. Never call the board through `curl` or raw HTTP.
+
 If a board tool reports a setup error, run `./start.sh` from the service checkout or invoke this plugin’s `quickstart` skill, then retry the tool.
 
 ## Choose a kind
