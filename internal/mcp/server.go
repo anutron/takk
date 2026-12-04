@@ -21,16 +21,27 @@ type toolServer struct {
 	forward sdk.ToolHandler
 }
 
-func newToolServer(service *board.Service, forward sdk.ToolHandler) *sdk.Server {
+func newToolServer(service *board.Service, forward sdk.ToolHandler, themes *ThemeTools) *sdk.Server {
 	server := toolServer{Server: sdk.NewServer(&sdk.Implementation{Name: brand.Name}, nil), forward: forward}
 	addItemTools(server, service)
 	addBoardTools(server, service)
 	addDeliveryTools(server, service)
+	if themes != nil || forward != nil {
+		addThemeTools(server, service, themes)
+	}
 	return server.Server
 }
 
 func NewHandler(service *board.Service) http.Handler {
-	server := newToolServer(service, nil)
+	return newHandler(service, nil)
+}
+
+func NewHandlerWithThemes(service *board.Service, themes ThemeTools) http.Handler {
+	return newHandler(service, &themes)
+}
+
+func newHandler(service *board.Service, themes *ThemeTools) http.Handler {
+	server := newToolServer(service, nil, themes)
 	stream := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{
 		Stateless:                    true,
 		JSONResponse:                 true,

@@ -137,8 +137,8 @@ func TestMCPCommandFromUninitializedProject(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(tools.Tools) != 11 {
-		t.Fatalf("offline tool count = %d, want 11", len(tools.Tools))
+	if len(tools.Tools) != 15 {
+		t.Fatalf("offline tool count = %d, want 15", len(tools.Tools))
 	}
 	post := &sdk.CallToolParams{Name: "board_post", Arguments: map[string]any{
 		"kind": "fyi", "subject": "First post", "body": "Sent by an uninitialized project.",

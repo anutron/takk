@@ -13,8 +13,10 @@ import (
 
 	"github.com/argus-foundry/takk/internal/api"
 	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/config"
 	"github.com/argus-foundry/takk/internal/mcp"
 	"github.com/argus-foundry/takk/internal/store"
+	"github.com/argus-foundry/takk/internal/theme"
 )
 
 const VersionHeader = "X-Board-Version"
@@ -25,27 +27,51 @@ type Server struct {
 	mux     *http.ServeMux
 	logger  *slog.Logger
 	closeDB func() error
+	theme   config.ThemePreference
 
 	mu     sync.Mutex
 	tokens map[string]string
 }
 
-func New(ctx context.Context, dataDir string, settings board.Settings, redirectRoot bool, version string, logger *slog.Logger) (*Server, error) {
+func New(ctx context.Context, dataDir string, settings board.Settings, redirectRoot bool, version string, logger *slog.Logger, appearance config.ThemePreference) (*Server, error) {
+	return newServer(ctx, dataDir, settings, redirectRoot, version, logger, appearance, nil)
+}
+
+func NewLocal(ctx context.Context, cfg config.Config, version string, activate func(context.Context, string) error) (*Server, error) {
+	return newServer(ctx, cfg.DataDir, cfg.Settings(), true, version, nil, config.ThemePreference{Path: cfg.ConfigPath()}, activate)
+}
+
+func newServer(ctx context.Context, dataDir string, settings board.Settings, redirectRoot bool, version string, logger *slog.Logger, appearance config.ThemePreference, activate func(context.Context, string) error) (*Server, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	path, err := filepath.Abs(appearance.Path)
+	if err != nil {
+		return nil, err
+	}
+	appearance.Path = path
+	root, err := filepath.Abs(dataDir)
+	if err != nil {
+		return nil, err
+	}
+	appearance.Store = theme.Store{DataDir: root}
 	service, closeDB, err := OpenBoardService(ctx, dataDir, settings)
 	if err != nil {
 		return nil, err
 	}
 	mux := http.NewServeMux()
-	Mount(mux, service, redirectRoot)
+	api.MountWithRootRedirect(mux, service, redirectRoot, appearance)
+	if activate == nil {
+		mux.Handle("/mcp", mcp.NewHandler(service))
+	} else {
+		mux.Handle("/mcp", mcp.NewHandlerWithThemes(service, mcp.ThemeTools{Store: appearance.Store, Activate: activate}))
+	}
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set(VersionHeader, version)
 		w.WriteHeader(http.StatusNoContent)
 	})
-	return &Server{service: service, mux: mux, logger: logger, closeDB: closeDB, tokens: make(map[string]string)}, nil
+	return &Server{service: service, mux: mux, logger: logger, closeDB: closeDB, theme: appearance, tokens: make(map[string]string)}, nil
 }
 
 func OpenBoardService(ctx context.Context, dataDir string, settings board.Settings) (*board.Service, func() error, error) {
@@ -68,12 +94,30 @@ func OpenBoardService(ctx context.Context, dataDir string, settings board.Settin
 }
 
 func Mount(mux *http.ServeMux, service *board.Service, redirectRoot bool) {
-	api.MountWithRootRedirect(mux, service, redirectRoot)
+	api.MountWithRootRedirect(mux, service, redirectRoot, config.ThemePreference{})
 	mux.Handle("/mcp", mcp.NewHandler(service))
 }
 
 // Local exposes the process-local controls needed by the standalone CLI.
 func Local(s *Server) (*http.ServeMux, *board.Service) { return s.mux, s.service }
+
+func Appearance(s *Server) config.ThemePreference { return s.theme }
+
+// Theme returns the effective web theme for this data directory.
+func (s *Server) Theme() string {
+	base, custom := s.theme.PageTheme()
+	if custom != "" {
+		return custom
+	}
+	return base
+}
+
+// SetTheme persists the theme for subsequent page loads and server restarts.
+func (s *Server) SetTheme(theme string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.theme.Save(theme)
+}
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	defer func() {

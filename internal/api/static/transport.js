@@ -8,6 +8,7 @@ globalThis.DecideAPI = (() => {
       method, headers, signal, body: data === undefined ? undefined : JSON.stringify(data),
       credentials: 'same-origin', cache: 'no-store', redirect: 'error',
     });
+    if (response.status === 204) return null;
     const body = await response.json().catch(() => null);
     if (!response.ok || !body) {
       const status = response.status;

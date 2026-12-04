@@ -44,7 +44,7 @@ func Proxy(ctx context.Context, connection func(context.Context) (origin, secret
 		result := &sdk.CallToolResult{}
 		result.SetError(err)
 		return result, nil
-	})
+	}, nil)
 	err := server.Run(ctx, transport)
 	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
 		return nil

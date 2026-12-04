@@ -4,9 +4,11 @@ package embed
 import (
 	"context"
 	"log/slog"
+	"path/filepath"
 	"runtime/debug"
 
 	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/config"
 	"github.com/argus-foundry/takk/internal/server"
 )
 
@@ -77,6 +79,9 @@ type Options struct {
 	TrustForwardedHeaders bool
 	// HumanSessionBoardLimit overrides the default of 256 boards per ticket.
 	HumanSessionBoardLimit int
+	// Theme is the initial web theme when the data directory has no saved
+	// preference. An empty or unknown value defaults to Prism.
+	Theme string
 }
 
 // New opens the data directory and constructs the HTTP handler. Its context
@@ -92,5 +97,6 @@ func New(ctx context.Context, options Options) (*Server, error) {
 	if options.HumanSessionBoardLimit != 0 {
 		settings.HumanSessionBoardLimit = options.HumanSessionBoardLimit
 	}
-	return server.New(ctx, options.DataDir, settings, options.RedirectRoot, Version, options.Logger)
+	theme := config.ThemePreference{Path: filepath.Join(options.DataDir, "config.toml"), Default: options.Theme}
+	return server.New(ctx, options.DataDir, settings, options.RedirectRoot, Version, options.Logger, theme)
 }

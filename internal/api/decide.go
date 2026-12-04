@@ -15,6 +15,8 @@ import (
 
 	"github.com/argus-foundry/takk/internal/board"
 	"github.com/argus-foundry/takk/internal/brand"
+	"github.com/argus-foundry/takk/internal/config"
+	"github.com/argus-foundry/takk/internal/theme"
 )
 
 const sessionCookie = "board_review"
@@ -26,26 +28,44 @@ var decideAssets embed.FS
 
 type pageAsset struct{ path, file, contentType string }
 
-func mountDecide(mux *http.ServeMux) {
+func mountDecide(mux *http.ServeMux, appearance config.ThemePreference) {
 	mux.HandleFunc("GET "+decidePath+"/{$}", redirectToDecide)
-	mountPageAssets(mux,
+	mux.HandleFunc("GET /decide/themes.css", func(w http.ResponseWriter, r *http.Request) {
+		serveStyles(w, r, theme.Stylesheet())
+	})
+	mux.HandleFunc("GET /decide/custom-themes.css", func(w http.ResponseWriter, r *http.Request) {
+		serveStyles(w, r, appearance.Store.CSS())
+	})
+	mountPageAssets(mux, appearance,
 		pageAsset{decidePath, "static/decide.html", "text/html; charset=utf-8"},
 		pageAsset{"/decide/app.js", "static/app.js", "text/javascript; charset=utf-8"},
 		pageAsset{"/decide/markup.js", "static/markup.js", "text/javascript; charset=utf-8"},
 		pageAsset{"/decide/transport.js", "static/transport.js", "text/javascript; charset=utf-8"},
 		pageAsset{"/decide/style.css", "static/style.css", "text/css; charset=utf-8"},
+		pageAsset{"/decide/theme.js", "static/theme.js", "text/javascript; charset=utf-8"},
 		pageAsset{"/decide/local-paths.js", "static/local-paths.js", "text/javascript; charset=utf-8"},
 		pageAsset{"/decide/local-paths.css", "static/local-paths.css", "text/css; charset=utf-8"},
 	)
 }
 
-func mountPageAssets(mux *http.ServeMux, assets ...pageAsset) {
+func serveStyles(w http.ResponseWriter, r *http.Request, css string) {
+	noStore(w)
+	w.Header().Set("Content-Type", "text/css; charset=utf-8")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Length", strconv.Itoa(len(css)))
+	if r.Method != http.MethodHead {
+		_, _ = w.Write([]byte(css))
+	}
+}
+
+func mountPageAssets(mux *http.ServeMux, appearance config.ThemePreference, assets ...pageAsset) {
 	for _, asset := range assets {
 		data, err := decideAssets.ReadFile(asset.file)
 		if err != nil {
 			panic(err)
 		}
-		if strings.HasPrefix(asset.contentType, "text/html") {
+		isPage := strings.HasPrefix(asset.contentType, "text/html")
+		if isPage {
 			mark := strings.ToUpper(brand.Name[:1])
 			data = []byte(strings.NewReplacer(
 				"{{brandMark}}", mark, "{{brandName}}", mark+brand.Name[1:],
@@ -66,6 +86,15 @@ func mountPageAssets(mux *http.ServeMux, assets ...pageAsset) {
 				if pattern == "GET /settings" {
 					content = decideWithSettings
 				}
+			}
+			if isPage {
+				base, custom := appearance.PageTheme()
+				content = bytes.Replace(content, []byte("{{theme}}"), []byte(base), 1)
+				var attr string
+				if custom != "" {
+					attr = ` data-custom-theme="` + html.EscapeString(custom) + `"`
+				}
+				content = bytes.Replace(content, []byte("{{customTheme}}"), []byte(attr), 1)
 			}
 			noStore(w)
 			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")

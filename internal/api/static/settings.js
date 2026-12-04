@@ -91,6 +91,117 @@ function control(setting) {
   return input;
 }
 
+function themePicker(setting) {
+  const picker = element('fieldset', 'theme-picker');
+  picker.id = setting.key;
+  picker.disabled = !!setting.unavailable;
+  picker.setAttribute('aria-describedby', 'theme-description');
+  picker.append(element('legend', '', setting.label));
+  const description = element('p', 'subtle', setting.description);
+  description.id = 'theme-description';
+  picker.append(description);
+
+  const choices = element('div', 'theme-choices');
+  const custom = new Map((view.custom_themes || []).map(entry => [entry.id, entry]));
+  const remove = element('button', 'btn ghost', 'Delete custom theme');
+  remove.type = 'button';
+  const warning = element('p', 'hint');
+  warning.hidden = true;
+  warning.setAttribute('role', 'status');
+  function previewTheme(id) {
+    const entry = custom.get(id);
+    applyBoardTheme(entry?.extends || id, entry?.id);
+    remove.hidden = !entry;
+    const issues = entry?.warnings || [];
+    warning.textContent = issues.length ? 'Below AA contrast: ' + issues.map(issue => issue.label.toLowerCase()).join(', ') + '.' : '';
+    warning.hidden = !warning.textContent;
+  }
+  const selected = () => picker.querySelector(':checked').value;
+  remove.addEventListener('click', async () => {
+    const entry = custom.get(selected());
+    if (!entry || !window.confirm(`Delete ${entry.name}?`)) return;
+    remove.disabled = true;
+    try {
+      await DecideAPI.request('/settings/themes/' + entry.id, { method: 'DELETE', csrf });
+      await refreshThemeChoices();
+      status.textContent = 'Custom theme deleted.';
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      remove.disabled = false;
+    }
+  });
+  for (const option of setting.options) {
+    const label = element('label', 'theme-choice');
+    const radio = element('input');
+    radio.type = 'radio';
+    radio.name = setting.key;
+    radio.value = option.value;
+    radio.checked = option.value === setting.value;
+    radio.addEventListener('input', () => previewTheme(radio.value));
+
+    const art = element('span', 'theme-art');
+    art.setAttribute('aria-hidden', 'true');
+    const customTheme = custom.get(option.value);
+    const palettes = option.value === 'system' ? ['sparse', 'prism'] : [customTheme?.extends || option.value];
+    for (const palette of palettes) {
+      const sample = element('span', 'theme-sample', 'Aa');
+      sample.dataset.preview = palette;
+      if (customTheme) sample.dataset.customTheme = customTheme.id;
+      art.append(sample);
+    }
+    label.append(radio, art, element('span', 'theme-name', option.label));
+    choices.append(label);
+  }
+  const actions = element('div', 'theme-actions');
+  actions.append(remove);
+  picker.append(choices, actions, warning, themePrompt());
+  const invalid = [...custom.values()].filter(entry => entry.error);
+  if (invalid.length) {
+    const errors = element('ul', 'theme-errors hint');
+    for (const entry of invalid) errors.append(element('li', '', `${entry.name}: ${entry.error}`));
+    picker.append(errors);
+  }
+  previewTheme(setting.value);
+  return picker;
+}
+
+function themePrompt() {
+  const details = element('details', 'theme-prompt');
+  const prompt = element('textarea', 'settings-input');
+  prompt.readOnly = true;
+  prompt.value = 'Using the theme-authoring skill, make me a board theme that looks like ___';
+  prompt.setAttribute('aria-label', 'Theme prompt');
+  const copy = element('button', 'btn', 'Copy theme prompt');
+  copy.type = 'button';
+  copy.addEventListener('click', async () => {
+    try {
+      await navigator.clipboard.writeText(prompt.value);
+      copy.textContent = 'Copied';
+    } catch {
+      prompt.focus();
+      prompt.select();
+    }
+  });
+  details.append(element('summary', '', 'Make your own with your agent'), prompt, copy);
+  return details;
+}
+
+async function refreshThemeChoices() {
+  const current = await DecideAPI.request('/settings', { csrf });
+  const index = view.fields.findIndex(field => field.key === 'theme');
+  const setting = current.fields.find(field => field.key === 'theme');
+  view.fields[index] = setting;
+  view.custom_themes = current.custom_themes;
+  const old = inputs.get('theme');
+  const value = old.querySelector(':checked').value;
+  const next = themePicker({ ...setting, value: setting.options.some(option => option.value === value) ? value : setting.value });
+  old.replaceWith(next);
+  inputs.set('theme', next);
+  setActions();
+}
+
+
 function render() {
   fields.replaceChildren();
   inputs = new Map();
@@ -101,6 +212,12 @@ function render() {
       group.append(element('h2', '', setting.group));
       groups.set(setting.group, group);
       fields.append(group);
+    }
+    if (setting.key === 'theme') {
+      const picker = themePicker(setting);
+      groups.get(setting.group).append(picker);
+      inputs.set(setting.key, picker);
+      continue;
     }
     const row = element('div', 'settings-row');
     const copy = element('div', 'settings-copy');
@@ -130,6 +247,7 @@ function changes() {
     const input = inputs.get(setting.key);
     if (input.disabled) continue;
     let value = input.value;
+    if (setting.key === 'theme') value = input.querySelector(':checked').value;
     if (setting.type === 'boolean') value = input.checked;
     if (setting.type === 'integer') value = input.valueAsNumber;
     if (setting.type === 'list') value = input.value.split(',').map(kind => kind.trim()).filter(Boolean);
@@ -145,7 +263,10 @@ function setActions() {
   form.dataset.dirty = saving || changed;
 }
 
-form.addEventListener('input', setActions);
+form.addEventListener('input', () => {
+  status.textContent = '';
+  setActions();
+});
 form.addEventListener('reset', event => {
   event.preventDefault();
   render();

@@ -14,6 +14,11 @@ Takk releases use annotated semantic version tags, starting with `v0.1.0`, on co
 3. The release owner publishes the `v0.4.0` tag on the verified `main` commit in the canonical Go module repository, `github.com/argus-foundry/takk`. Verify resolution with `go mod download -json github.com/argus-foundry/takk@v0.4.0`.
 4. In Argus, run `make takk-bump VERSION=v0.4.0` and verify its pinned build loads Decide assets and opens or migrates its board database. Argus should use the released module without a local `replace` directive.
 
+## v0.7.0
+
+- The board, Decide, Settings, and onboarding share eight built-in themes plus System. Prism preserves the existing dark glass design. Ink provides higher contrast and stronger focus indicators.
+- Standalone MCP can validate and install derived TOML themes. Embedded hosts can select built-in or custom themes with `embed.Options.Theme` and `Server.SetTheme`.
+
 ## v0.6.0
 
 - All human-role credentials, including browser sessions and bearer tokens, check board visibility on every board request. Hiding a board immediately blocks new reads and responses and removes the board from Decide on refresh. A visible child remains available if it is in scope. Unhiding restores access when the credential is still valid and retains board scope and membership. Administrators and integrations retain their existing access.

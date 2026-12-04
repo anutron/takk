@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -19,7 +20,15 @@ import (
 func runServerWithSetup(ctx context.Context, cfg config.Config, setup setupEnvironment) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
-	embedded, err := embed.New(ctx, embed.Options{DataDir: cfg.DataDir, Settings: cfg.Settings(), RedirectRoot: true})
+	var settings *serverSettings
+	embedded, err := server.NewLocal(ctx, cfg, embed.Version, func(ctx context.Context, theme string) error {
+		value, err := json.Marshal(theme)
+		if err != nil {
+			return err
+		}
+		_, err = settings.Update(ctx, map[string]json.RawMessage{"theme": value})
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -43,8 +52,8 @@ func runServerWithSetup(ctx context.Context, cfg config.Config, setup setupEnvir
 		}
 		embedded.ServeHTTP(w, r)
 	})
-	settings := newServerSettings(cfg, service, setup)
-	api.MountSettings(mux, service, localReviewer.ID, settings)
+	settings = newServerSettings(cfg, service, setup)
+	api.MountSettings(mux, service, localReviewer.ID, settings, server.Appearance(embedded))
 	if err := cfg.ValidateListener(); err != nil {
 		return err
 	}

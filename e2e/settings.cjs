@@ -3,6 +3,179 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
+const customTheme = 'custom-harbor-library';
+const themeOptions = ['prism', 'sparse', 'bookish', 'springtime', 'ink', 'terminal', 'afterglow', 'brassworks', 'system', customTheme];
+
+async function verifyThemeContrast(page, theme) {
+  const ratios = await page.evaluate(() => {
+    const tokens = getComputedStyle(document.documentElement);
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1;
+    const pixel = canvas.getContext('2d');
+    const color = name => tokens.getPropertyValue('--' + name).trim();
+    const draw = (colors) => {
+      pixel.clearRect(0, 0, 1, 1);
+      for (const color of colors) {
+        if (!CSS.supports('color', color)) throw Error('Invalid theme color: ' + color);
+        pixel.fillStyle = color;
+        pixel.fillRect(0, 0, 1, 1);
+      }
+      return pixel.getImageData(0, 0, 1, 1).data;
+    };
+    const luminance = rgb => [.2126, .7152, .0722].reduce((sum, weight, index) => {
+      const channel = rgb[index] / 255;
+      return sum + weight * (channel <= .04045 ? channel / 12.92 : ((channel + .055) / 1.055) ** 2.4);
+    }, 0);
+    const pair = (name, fg, ...surfaces) => {
+      const layers = [color('bg'), ...surfaces];
+      const values = [luminance(draw(layers)), luminance(draw([...layers, fg]))];
+      return [name, (Math.max(...values) + .05) / (Math.min(...values) + .05)];
+    };
+    const surface = color('surface');
+    const stops = name => {
+      const value = color(name);
+      return CSS.supports('color', value) ? [value] : value.match(/#[0-9a-f]+|rgba?\([^)]+\)/gi);
+    };
+    return [
+      ...[
+        ['ink', 'surface'], ['ink-2', 'option-bg'], ['muted', 'surface'],
+        ['faint', 'surface-2'], ['accent-ink', 'accent-soft'], ['ink', 'input-bg'],
+        ['decision-text', 'decision-bg'], ['warn', 'warn-bg'], ['fyi', 'fyi-bg'],
+        ['todo', 'todo-bg'], ['task-text', 'task-bg'], ['ok', 'ok-bg'],
+        ['code-text', 'hover'], ['command-text', 'command-bg'], ['reason-text', 'rec-bg'],
+      ].map(([fg, bg]) => pair(fg + '/' + bg, color(fg), surface, color(bg))),
+      ...stops('grad').map(stop => pair('primary text/' + stop, color('on-gradient'), stop)),
+      ...stops('selected-bg').map(stop => pair('selected option/' + stop, color('ink-2'), surface, stop)),
+      pair('focus ring', color('focus-color'), surface),
+      pair('unread marker', color('accent'), surface, color('hover')),
+    ];
+  });
+  for (const [state, ratio] of ratios) {
+    const minimum = ['focus ring', 'unread marker'].includes(state) ? 3 : theme === 'ink' ? 7 : 4.5;
+    assert.ok(ratio >= minimum, `${theme} ${state} contrast ${ratio.toFixed(2)} < ${minimum}`);
+  }
+}
+
+async function verifyThemes(page, fixture, phone, screenshots, saveChanges) {
+  const root = page.locator('html');
+  const settingsURL = page.url();
+  const radio = value => page.locator(`#theme input[value="${value}"]`);
+  const select = value => radio(value).locator('xpath=..').click();
+  const attributes = id => id === customTheme
+    ? `data-theme="bookish" data-custom-theme="${id}"`
+    : `data-theme="${id}"`;
+  const assertTheme = async id => assert.equal(await root.getAttribute(id === customTheme ? 'data-custom-theme' : 'data-theme'), id);
+  const setup = page.getByRole('heading', { name: 'Set up your preferences now?' });
+  const openBoard = async theme => {
+    const response = await page.goto(new URL(await page.locator('#settings-back').getAttribute('href'), settingsURL).href);
+    assert.ok((await response.text()).includes('<html lang="en" ' + attributes(theme) + '>'));
+    await setup.waitFor();
+  };
+  const assertWidth = async () => {
+    assert.equal(await root.evaluate(node => node.scrollWidth), page.viewportSize().width);
+    const boardScroll = page.locator('#board-scroll');
+    if (await boardScroll.count()) {
+      assert.ok(await boardScroll.evaluate(node => node.scrollWidth <= node.clientWidth));
+    }
+  };
+  const screenshot = async (theme, pageName, fullPage = false) => {
+    if (!screenshots || phone) return;
+    const directory = path.join(screenshots, theme);
+    fs.mkdirSync(directory, { recursive: true });
+    await page.screenshot({ path: path.join(directory, pageName + '.png'), fullPage, animations: 'disabled' });
+  };
+  assert.deepEqual(await page.locator('#theme input').evaluateAll(nodes => nodes.map(node => node.value)), themeOptions);
+  await assertTheme(customTheme);
+  assert.equal(await radio(customTheme).isChecked(), true);
+  await select('prism');
+  await saveChanges();
+
+  await radio('prism').focus();
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(() => location.href), settingsURL);
+  assert.equal(await root.getAttribute('data-theme'), 'sparse');
+  assert.doesNotMatch(fs.readFileSync(fixture.config, 'utf8'), /^theme = "sparse"/m);
+  await page.getByRole('button', { name: 'Discard changes' }).click();
+  assert.equal(await root.getAttribute('data-theme'), 'prism');
+
+  for (const theme of themeOptions) {
+    if (!await radio(theme).isChecked()) {
+      await select(theme);
+      await assertTheme(theme);
+      await saveChanges();
+      assert.match(fs.readFileSync(fixture.config, 'utf8'), new RegExp(`^theme = "${theme}"`, 'm'));
+    }
+    if (theme === 'system') {
+      await page.emulateMedia({ colorScheme: 'light' });
+      await page.waitForFunction(() => document.documentElement.dataset.systemTheme === 'sparse');
+      assert.equal(await page.locator('body').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(255, 255, 255)');
+      await screenshot(theme, 'settings-light');
+      await page.emulateMedia({ colorScheme: 'dark' });
+      await page.waitForFunction(() => document.documentElement.dataset.systemTheme === 'prism');
+      assert.equal(await page.locator('body').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(7, 7, 13)');
+    }
+    await verifyThemeContrast(page, theme);
+    await assertWidth();
+    await page.evaluate(() => window.scrollTo(0, 0));
+    await screenshot(theme, 'settings');
+    await openBoard(theme);
+    await assertWidth();
+    await screenshot(theme, 'onboarding');
+    if (phone) await page.getByRole('button', { name: /Getting started.*▾/i }).click();
+    const demo = (phone ? page.locator('#phone-nav') : page.locator('#desktop-nav')).getByRole('button', { name: /^Demo board,/i });
+    await demo.click();
+    const decision = page.getByRole('heading', { name: 'Choose a rollout plan', exact: true });
+    await decision.waitFor();
+    const id = await decision.locator('xpath=ancestor::section[1]').getAttribute('id');
+    const boardID = await page.locator('#desktop-nav [aria-current="true"]').getAttribute('data-role');
+    await page.getByRole('tab', { name: /^FYIs,/ }).click();
+    await page.getByRole('heading', { name: 'The trial is ready', exact: true }).waitFor();
+    await assertWidth();
+    await screenshot(theme, 'board');
+    await page.goto(new URL('/decide?board=' + boardID + '&item=' + id.replace('decision-', ''), settingsURL).href);
+    await page.getByRole('navigation', { name: 'Item progress' }).waitFor();
+    await assertWidth();
+    if (phone) {
+      await page.setViewportSize({ width: 320, height: 740 });
+      await assertWidth();
+      await page.setViewportSize({ width: 390, height: 844 });
+    }
+    await screenshot(theme, 'decide');
+    const response = await page.goto(settingsURL);
+    assert.ok((await response.text()).includes('<html lang="en" ' + attributes(theme) + '>'));
+    await radio(theme).waitFor({ state: 'attached' });
+    assert.equal(await radio(theme).isChecked(), true);
+    if (phone) {
+      await page.setViewportSize({ width: 320, height: 740 });
+      await assertWidth();
+      await page.setViewportSize({ width: 390, height: 844 });
+    }
+  }
+  if (!phone) {
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await page.getByText('Make your own with your agent', { exact: true }).click();
+    await page.getByRole('button', { name: 'Copy theme prompt' }).click();
+    assert.match(await page.evaluate(() => navigator.clipboard.readText()), /theme-authoring.*theme that looks like/);
+    const file = path.join(path.dirname(fixture.config), 'themes', 'harbor-library.toml');
+    fs.writeFileSync(file, "name = 'Harbor library'\nextends = 'bookish'\n[tokens]\nink = '#fff9ed'\n");
+    await page.reload();
+    await page.getByText(/Below AA contrast/).waitFor();
+    fs.writeFileSync(file, "name = 'Harbor library'\nextends = 'bookish'\n[tokens]\nink = 'url(https://example.test/style)'\n");
+    await page.reload();
+    await page.getByText(/Harbor library: invalid color value for ink/).waitFor();
+    assert.equal(await page.locator('body').evaluate(node => getComputedStyle(node).backgroundColor), 'rgb(246, 239, 225)');
+    page.once('dialog', dialog => dialog.accept());
+    await page.getByRole('button', { name: 'Delete custom theme' }).click();
+    await page.getByText('Custom theme deleted.', { exact: true }).waitFor();
+    assert.equal(await radio(customTheme).count(), 0);
+    assert.equal(await fs.existsSync(file), false);
+    await assertTheme('prism');
+  } else {
+    await select('prism');
+    await saveChanges();
+  }
+}
+
 async function verify(browser, fixture, phone, screenshots) {
   const page = await browser.newPage({
     viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 950 },
@@ -24,6 +197,7 @@ async function verify(browser, fixture, phone, screenshots) {
     await page.getByText('Settings saved.', { exact: true }).waitFor();
   };
   await mode.waitFor();
+  await verifyThemes(page, fixture, phone, screenshots, saveChanges);
   assert.equal(await mode.inputValue(), 'project');
   await mode.selectOption('session');
   await wake.uncheck();
