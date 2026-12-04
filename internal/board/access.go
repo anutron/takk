@@ -121,6 +121,7 @@ type access struct {
 	Principal
 	boardID       int64
 	browserBoards string
+	relayedBy     string
 }
 
 func (a access) has(grant Grant) bool { return a.Role == Administrator || a.Grants&grant == grant }
@@ -333,4 +334,27 @@ func actorFor(ctx context.Context, tx *sql.Tx, a access, actor string) (string, 
 		return "", err
 	}
 	return actor, nil
+}
+
+// humanRelay retains the caller's token scope. The request must separately
+// pass board access checks for both the relayer and the human.
+func humanRelay(ctx context.Context, tx *sql.Tx, caller access, id string) (access, error) {
+	if id == "" {
+		return caller, nil
+	}
+	if !caller.isIntegration() || !caller.has(GrantDelegate) || !identifier.MatchString(id) {
+		return access{}, ErrForbidden
+	}
+	p, err := readPrincipal(ctx, tx, id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return access{}, ErrForbidden
+	}
+	if err != nil {
+		return access{}, err
+	}
+	human := access{Principal: p, boardID: caller.boardID, relayedBy: caller.ID}
+	if human.Role != Human || !human.has(GrantRespond) {
+		return access{}, ErrForbidden
+	}
+	return human, nil
 }

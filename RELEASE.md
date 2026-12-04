@@ -3,16 +3,16 @@
 Takk releases use annotated semantic version tags, starting with `v0.1.0`, on commits merged to `main`.
 
 1. On the release commit, run `openspec validate --all --strict` and `make build test vet`. The embedded round-trip test checks schema setup, Decide assets, human review and inbox delivery.
-2. Run the Chromium suite with `TAKK_E2E_BROWSER=1 make e2e` and Playwright and Chromium available. For v0.3.0, this covers the Decide compatibility path through a trusted HTTPS proxy, including Task history and response drafts across relaunches. Build the standalone CLI with the release version and verify its output.
+2. Run the Chromium suite with `TAKK_E2E_BROWSER=1 make e2e` and Playwright and Chromium available. For v0.4.0, this checks that Decide refreshes evidence without invalidating a queued response. The embedded tests cover relayed and direct receipts, atomic task closing and historical field projection after reopening the database. Build the standalone CLI with the release version and verify its output.
 
    ```sh
-   go build -ldflags '-X github.com/argus-foundry/takk/embed.Version=v0.3.0' -o bin/takk ./cmd/takk
+   go build -ldflags '-X github.com/argus-foundry/takk/embed.Version=v0.4.0' -o bin/takk ./cmd/takk
    bin/takk version
    ```
 
-   The CLI should print `takk v0.3.0`. An HTTP smoke test should return 204 from `GET /healthz` with `X-Board-Version: v0.3.0`.
-3. The release owner publishes the `v0.3.0` tag on the verified `main` commit in the canonical Go module repository, `github.com/argus-foundry/takk`. Verify resolution with `go mod download -json github.com/argus-foundry/takk@v0.3.0`.
-4. In Argus, run `make takk-bump VERSION=v0.3.0` and verify its pinned build loads Decide assets and opens or migrates its board database. Argus should use the released module without a local `replace` directive.
+   The CLI should print `takk v0.4.0`. An HTTP smoke test should return 204 from `GET /healthz` with `X-Board-Version: v0.4.0`.
+3. The release owner publishes the `v0.4.0` tag on the verified `main` commit in the canonical Go module repository, `github.com/argus-foundry/takk`. Verify resolution with `go mod download -json github.com/argus-foundry/takk@v0.4.0`.
+4. In Argus, run `make takk-bump VERSION=v0.4.0` and verify its pinned build loads Decide assets and opens or migrates its board database. Argus should use the released module without a local `replace` directive.
 
 ## Host the service
 

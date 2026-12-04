@@ -93,7 +93,9 @@ func (s *Service) importItem(ctx context.Context, tx *sql.Tx, a access, input Im
 		return Item{}, Kind{}, false, ErrConflict
 	}
 	if i.KindVersion <= 0 || i.CreatedAt.IsZero() || i.UpdatedAt.Before(i.CreatedAt) ||
-		i.Revision < 0 || !validItemContent(i.Subject, i.Body) {
+		i.Revision < 0 || i.StorageGeneration < 0 ||
+		(i.ResolvedByRole != "" && (!i.Terminal || !validRole(i.ResolvedByRole))) ||
+		!validItemContent(i.Subject, i.Body) {
 		return Item{}, Kind{}, false, ErrInvalid
 	}
 	kind, err := s.loadKind(ctx, tx, i.Kind, i.KindVersion)

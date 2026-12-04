@@ -61,6 +61,8 @@ type Transition struct {
 	StampStart       bool     `json:"stamp_start,omitempty"`
 	AllowAnnotations bool     `json:"allow_annotations,omitempty"`
 	RequireFeedback  bool     `json:"require_feedback,omitempty"`
+	// SilentRoles suppresses a notice while retaining the transition's feedback validation.
+	SilentRoles []Role `json:"silent_roles,omitempty"`
 }
 
 type Kind struct {
@@ -193,6 +195,14 @@ func (k Kind) validate() error {
 				return invalid("transition role")
 			}
 		}
+		if len(tr.SilentRoles) > 4 {
+			return invalid("silent transition roles")
+		}
+		for _, role := range tr.SilentRoles {
+			if !validRole(role) {
+				return invalid("silent transition role")
+			}
+		}
 		switch tr.Feedback {
 		case FeedbackSilent, FeedbackTransition:
 		case FeedbackComment:
@@ -220,6 +230,7 @@ func presets(key string) (Kind, bool) {
 	human := []Role{Human}
 	workers := []Role{Agent, Integration, Human}
 	assignedWorker := []Role{Agent, Integration}
+	nonHuman := []Role{Agent, Integration, Administrator}
 	comment := func(state string) Transition {
 		return Transition{Key: "comment", From: state, To: state, Roles: human, Feedback: FeedbackComment}
 	}
@@ -228,11 +239,13 @@ func presets(key string) (Kind, bool) {
 	case "decision":
 		k.Label, k.Purpose = "Decision", "Ask for a human choice that determines how work proceeds."
 		k.Fields = []Field{{Key: "options", Label: "Options", Type: FieldOptions}}
-		k.Transitions = append(k.Transitions, Transition{Key: "answer", From: "open", To: "resolved", Roles: human, Feedback: FeedbackAnswer, OptionsField: "options"})
+		k.Transitions = append(k.Transitions,
+			Transition{Key: "answer", From: "open", To: "resolved", Roles: human, Feedback: FeedbackAnswer, OptionsField: "options"},
+			Transition{Key: "dismiss", From: "open", To: "resolved", Roles: workers, Feedback: FeedbackTransition, SilentRoles: nonHuman})
 	case "fyi":
 		k.Label, k.Purpose = "FYI", "Surface information the human should see."
 		k.Transitions = append(k.Transitions,
-			Transition{Key: "dismiss", From: "open", To: "resolved", Roles: human, Feedback: FeedbackSilent},
+			Transition{Key: "dismiss", From: "open", To: "resolved", Roles: workers, Feedback: FeedbackTransition, SilentRoles: []Role{Human, Agent, Integration, Administrator}},
 			Transition{Key: "comment_and_dismiss", From: "open", To: "resolved", Roles: human, Feedback: FeedbackTransition, AllowAnnotations: true, RequireFeedback: true})
 	case "action", "todo":
 		k.Fields = []Field{{Key: "trigger", Label: "Trigger", Type: FieldText, MaxBytes: 1024}, {Key: "trigger_pending", Label: "Trigger pending", Type: FieldBoolean}}
@@ -249,8 +262,8 @@ func presets(key string) (Kind, bool) {
 				Transition{Key: "start", From: "open", To: "started", Roles: human, Feedback: FeedbackTransition, StampStart: true},
 				Transition{Key: "dropped", From: "open", To: "resolved", Roles: workers, Feedback: FeedbackTransition, AssigneeOnly: true},
 				comment("started"),
-				Transition{Key: "done", From: "started", To: "resolved", Roles: assignedWorker, Feedback: FeedbackTransition, AssigneeOnly: true},
-				Transition{Key: "dropped", From: "started", To: "resolved", Roles: assignedWorker, Feedback: FeedbackTransition, AssigneeOnly: true})
+				Transition{Key: "done", From: "started", To: "resolved", Roles: assignedWorker, Feedback: FeedbackTransition},
+				Transition{Key: "dropped", From: "started", To: "resolved", Roles: assignedWorker, Feedback: FeedbackTransition})
 		}
 	default:
 		return Kind{}, false

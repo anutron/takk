@@ -220,4 +220,7 @@ END;
 CREATE TRIGGER items_record_retired_id AFTER DELETE ON items BEGIN
 	INSERT INTO retired_item_ids(id) VALUES(OLD.id);
 END;
+`, `
+ALTER TABLE events ADD COLUMN principal_id TEXT NOT NULL DEFAULT '';
+ALTER TABLE events ADD COLUMN relayed_by TEXT NOT NULL DEFAULT '';
 `}

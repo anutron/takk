@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -90,21 +91,7 @@ func (s *Service) postOnBoard(ctx context.Context, tx *sql.Tx, a access, b board
 	if !validItemContent(input.Subject, input.Body) || !validKindKey(input.Kind) {
 		return Item{}, ErrInvalid
 	}
-	enabled, err := s.enabledKeys(b)
-	if err != nil {
-		return Item{}, err
-	}
-	found := false
-	for _, key := range enabled {
-		if key == input.Kind {
-			found = true
-			break
-		}
-	}
-	if !found {
-		return Item{}, fmt.Errorf("%w: kind is not enabled", ErrInvalid)
-	}
-	k, err := s.kindForBoard(ctx, tx, b.Mode, input.Kind)
+	k, err := s.enabledKind(ctx, tx, b, input.Kind)
 	if err != nil {
 		return Item{}, err
 	}
@@ -160,7 +147,7 @@ func (s *Service) postOnBoard(ctx context.Context, tx *sql.Tx, a access, b board
 	if err != nil {
 		return Item{}, err
 	}
-	if err := s.saveItem(ctx, tx, i, i.Revision, "posted", now); err != nil {
+	if err := s.saveItem(ctx, tx, a, i, i.Revision, "posted", now); err != nil {
 		return Item{}, err
 	}
 	return i, nil
@@ -205,6 +192,32 @@ func checkPatch(a access, k Kind, patch map[string]json.RawMessage) error {
 	return nil
 }
 
+func checkIntegrationPatch(a access, k Kind, patch map[string]json.RawMessage) error {
+	if !a.isIntegration() {
+		return ErrForbidden
+	}
+	if err := checkPatch(a, k, patch); err != nil {
+		return err
+	}
+	for _, f := range k.Fields {
+		if _, ok := patch[f.Key]; ok && !f.IntegrationOnly {
+			return fmt.Errorf("%w: field %s is not integration-only", ErrInvalid, f.Key)
+		}
+	}
+	return nil
+}
+
+func (s *Service) enabledKind(ctx context.Context, tx *sql.Tx, b boardRecord, key string) (Kind, error) {
+	keys, err := s.enabledKeys(b)
+	if err != nil {
+		return Kind{}, err
+	}
+	if !slices.Contains(keys, key) {
+		return Kind{}, fmt.Errorf("%w: kind is not enabled", ErrInvalid)
+	}
+	return s.kindForBoard(ctx, tx, b.Mode, key)
+}
+
 func sameFields(left, right map[string]json.RawMessage, ignore string) bool {
 	equal := func(a, b map[string]json.RawMessage) bool {
 		for k, v := range a {
@@ -229,6 +242,9 @@ func checkRevision(i Item, expected int64) error {
 
 func setRevision(i *Item, now time.Time, a access, actor string) {
 	i.Revision++
+	if !now.After(i.UpdatedAt) {
+		now = i.UpdatedAt.Add(time.Nanosecond)
+	}
 	i.UpdatedAt = now
 	i.UpdatedBy = actor
 	i.UpdatedByPrincipal = a.ID
@@ -240,7 +256,7 @@ func canEdit(a access, i Item, actor string) bool {
 
 func (s *Service) Update(ctx context.Context, cred Credential, id, expected int64, input UpdateInput) (Item, error) {
 	return authorized(ctx, s, cred, GrantUpdate, func(tx *sql.Tx, a access) (Item, error) {
-		i, _, err := s.itemFor(ctx, tx, a, id)
+		i, b, err := s.itemFor(ctx, tx, a, id)
 		if err != nil {
 			return Item{}, err
 		}
@@ -248,7 +264,9 @@ func (s *Service) Update(ctx context.Context, cred Credential, id, expected int6
 		if err != nil {
 			return Item{}, err
 		}
-		if !canEdit(a, i, actor) {
+		rekind := input.Kind != "" && input.Kind != i.Kind
+		integrationUpdate := input.Kind != "" || input.ForceRefresh || input.IntegrationOnlyUpdate
+		if integrationUpdate && !a.isIntegration() || !integrationUpdate && !canEdit(a, i, actor) {
 			return Item{}, ErrForbidden
 		}
 		if err := checkRevision(i, expected); err != nil {
@@ -257,14 +275,30 @@ func (s *Service) Update(ctx context.Context, cred Credential, id, expected int6
 		if i.Terminal {
 			return Item{}, ErrClosed
 		}
-		k, err := s.loadKind(ctx, tx, i.Kind, i.KindVersion)
+		if input.IntegrationOnlyUpdate {
+			return s.updateIntegrationFields(ctx, tx, a, i, input)
+		}
+		if input.ExpectedGeneration != nil {
+			return Item{}, ErrInvalid
+		}
+		var k Kind
+		existing := i.Fields
+		if rekind {
+			if i.StartedAt != nil {
+				return Item{}, ErrInvalid
+			}
+			k, err = s.enabledKind(ctx, tx, b, input.Kind)
+			existing = nil
+		} else {
+			k, err = s.loadKind(ctx, tx, i.Kind, i.KindVersion)
+		}
 		if err != nil {
 			return Item{}, err
 		}
 		if err := checkPatch(a, k, input.Fields); err != nil {
 			return Item{}, err
 		}
-		fields := mergeFields(i.Fields, input.Fields)
+		fields := mergeFields(existing, input.Fields)
 		subject, body := i.Subject, i.Body
 		if input.Subject != nil {
 			subject = *input.Subject
@@ -278,27 +312,57 @@ func (s *Service) Update(ctx context.Context, cred Credential, id, expected int6
 		if err := s.validateFields(ctx, tx, k, i.BoardID, fields); err != nil {
 			return Item{}, err
 		}
-		if subject == i.Subject && body == i.Body && sameFields(fields, i.Fields, "") {
+		if !rekind && !input.ForceRefresh && subject == i.Subject && body == i.Body && sameFields(fields, i.Fields, "") {
 			return i, nil
 		}
 		ignore := ""
 		if i.Kind == "action" || i.Kind == "todo" {
 			ignore = "trigger_pending"
 		}
-		material := subject != i.Subject || body != i.Body || !sameFields(fields, i.Fields, ignore)
+		material := rekind || input.ForceRefresh || subject != i.Subject || body != i.Body || !sameFields(fields, i.Fields, ignore)
 		i.Subject, i.Body, i.Fields = subject, body, fields
+		if rekind {
+			i.Kind, i.KindVersion, i.State = k.Key, k.Version, k.Initial
+		}
 		now := time.Now().UTC()
 		if material {
 			setRevision(&i, now, a, actor)
 		} else {
 			i.UpdatedBy, i.UpdatedByPrincipal = actor, a.ID
 		}
-		if k.UnreadOnEdit {
+		if k.UnreadOnEdit || rekind || input.ForceRefresh {
 			i.Read = false
 		}
 		setAttention(&i, k)
-		return i, s.saveItem(ctx, tx, i, expected, "updated", now)
+		return i, s.saveItem(ctx, tx, a, i, expected, "updated", now)
 	})
+}
+
+func (s *Service) updateIntegrationFields(ctx context.Context, tx *sql.Tx, a access, i Item, input UpdateInput) (Item, error) {
+	if input.ExpectedGeneration == nil || *input.ExpectedGeneration < 0 || len(input.Fields) == 0 ||
+		input.Subject != nil || input.Body != nil || input.Kind != "" || input.ForceRefresh {
+		return Item{}, ErrInvalid
+	}
+	if *input.ExpectedGeneration != i.StorageGeneration {
+		return Item{}, ErrConflict
+	}
+	k, err := s.loadKind(ctx, tx, i.Kind, i.KindVersion)
+	if err != nil {
+		return Item{}, err
+	}
+	if err := checkIntegrationPatch(a, k, input.Fields); err != nil {
+		return Item{}, err
+	}
+	fields := mergeFields(i.Fields, input.Fields)
+	if err := s.validateFields(ctx, tx, k, i.BoardID, fields); err != nil {
+		return Item{}, err
+	}
+	if sameFields(fields, i.Fields, "") {
+		return i, nil
+	}
+	i.Fields = fields
+	i.StorageGeneration++
+	return i, s.saveItem(ctx, tx, a, i, i.Revision, "updated", time.Now().UTC())
 }
 
 // MigrateItem explicitly applies a newer version of the same definition.
@@ -339,12 +403,16 @@ func (s *Service) MigrateItem(ctx context.Context, cred Credential, id, expected
 			i.Read = false
 		}
 		setAttention(&i, k)
-		return i, s.saveItem(ctx, tx, i, expected, "migrated", now)
+		return i, s.saveItem(ctx, tx, a, i, expected, "migrated", now)
 	})
 }
 
 func (s *Service) SetRead(ctx context.Context, cred Credential, id, expected int64, read bool) (Item, error) {
-	return s.changeAttention(ctx, cred, id, expected, "read", func(i *Item, _ time.Time) bool {
+	return s.SetReadAs(ctx, cred, id, expected, read, "")
+}
+
+func (s *Service) SetReadAs(ctx context.Context, cred Credential, id, expected int64, read bool, human string) (Item, error) {
+	return s.changeAttention(ctx, cred, id, expected, "read", human, func(i *Item, _ time.Time) bool {
 		if i.Read == read {
 			return false
 		}
@@ -354,11 +422,15 @@ func (s *Service) SetRead(ctx context.Context, cred Credential, id, expected int
 }
 
 func (s *Service) Defer(ctx context.Context, cred Credential, id, expected int64, deferred bool) (Item, error) {
+	return s.DeferAs(ctx, cred, id, expected, deferred, "")
+}
+
+func (s *Service) DeferAs(ctx context.Context, cred Credential, id, expected int64, deferred bool, human string) (Item, error) {
 	op := "restored"
 	if deferred {
 		op = "deferred"
 	}
-	return s.changeAttention(ctx, cred, id, expected, op, func(i *Item, now time.Time) bool {
+	return s.changeAttention(ctx, cred, id, expected, op, human, func(i *Item, now time.Time) bool {
 		if (i.DeferredAt != nil) == deferred {
 			return false
 		}
@@ -370,14 +442,23 @@ func (s *Service) Defer(ctx context.Context, cred Credential, id, expected int64
 	})
 }
 
-func (s *Service) changeAttention(ctx context.Context, cred Credential, id, expected int64, op string, apply func(*Item, time.Time) bool) (Item, error) {
-	return authorized(ctx, s, cred, GrantRespond, func(tx *sql.Tx, a access) (Item, error) {
+func (s *Service) changeAttention(ctx context.Context, cred Credential, id, expected int64, op, human string, apply func(*Item, time.Time) bool) (Item, error) {
+	return authorized(ctx, s, cred, GrantRespond, func(tx *sql.Tx, caller access) (Item, error) {
+		a, err := humanRelay(ctx, tx, caller, human)
+		if err != nil {
+			return Item{}, err
+		}
 		if a.Role != Human && a.Role != Administrator {
 			return Item{}, ErrForbidden
 		}
-		i, _, err := s.itemFor(ctx, tx, a, id)
+		i, b, err := s.itemFor(ctx, tx, caller, id)
 		if err != nil {
 			return Item{}, err
+		}
+		if a.relayedBy != "" {
+			if _, err := s.boardFor(ctx, tx, a, b.ID); err != nil {
+				return Item{}, err
+			}
 		}
 		if err := checkRevision(i, expected); err != nil {
 			return Item{}, err
@@ -394,16 +475,16 @@ func (s *Service) changeAttention(ctx context.Context, cred Credential, id, expe
 			return Item{}, err
 		}
 		setAttention(&i, k)
-		return i, s.saveItem(ctx, tx, i, expected, op, now)
+		return i, s.saveItem(ctx, tx, a, i, expected, op, now)
 	})
 }
 
-func (s *Service) saveItem(ctx context.Context, tx *sql.Tx, i Item, expected int64, op string, now time.Time) error {
+func (s *Service) saveItem(ctx context.Context, tx *sql.Tx, a access, i Item, expected int64, op string, now time.Time) error {
 	raw, err := json.Marshal(i)
 	if err != nil {
 		return err
 	}
-	res, err := tx.ExecContext(ctx, `UPDATE items SET kind_version=?,revision=?,payload=? WHERE id=? AND board_id=? AND revision=?`, i.KindVersion, i.Revision, string(raw), i.ID, i.BoardID, expected)
+	res, err := tx.ExecContext(ctx, `UPDATE items SET kind=?,kind_version=?,revision=?,payload=? WHERE id=? AND board_id=? AND revision=?`, i.Kind, i.KindVersion, i.Revision, string(raw), i.ID, i.BoardID, expected)
 	if err != nil {
 		return err
 	}
@@ -414,7 +495,7 @@ func (s *Service) saveItem(ctx context.Context, tx *sql.Tx, i Item, expected int
 	if n != 1 {
 		return ErrConflict
 	}
-	return s.emit(ctx, tx, i, op, now)
+	return s.emit(ctx, tx, a, i, op, now)
 }
 
 func (s *Service) List(ctx context.Context, cred Credential, boardID int64, filter ListFilter) (Snapshot, error) {
@@ -489,10 +570,8 @@ func (s *Service) List(ctx context.Context, cred Credential, boardID int64, filt
 
 func countItems(ctx context.Context, tx *sql.Tx, boardID int64) (Counts, error) {
 	counts := Counts{ByKind: map[string]ItemCounts{}}
-	rows, err := tx.QueryContext(ctx, `SELECT kind,
-		COUNT(*) FILTER (WHERE terminal=0 AND deferred=0), COUNT(*) FILTER (WHERE terminal=0 AND deferred=1),
-		COUNT(*) FILTER (WHERE terminal=1), COUNT(*) FILTER (WHERE unread=1)
-		FROM items WHERE board_id=? GROUP BY kind`, boardID)
+	rows, err := tx.QueryContext(ctx, `SELECT i.kind,`+countItemStates+
+		` FROM items i WHERE i.board_id=? GROUP BY i.kind`, boardID)
 	if err != nil {
 		return counts, err
 	}
@@ -500,7 +579,7 @@ func countItems(ctx context.Context, tx *sql.Tx, boardID int64) (Counts, error) 
 	for rows.Next() {
 		var key string
 		var c ItemCounts
-		if err := rows.Scan(&key, &c.Open, &c.Deferred, &c.Closed, &c.Unread); err != nil {
+		if err := rows.Scan(&key, &c.Open, &c.Deferred, &c.Closed, &c.Unread, &c.Ready); err != nil {
 			return counts, err
 		}
 		counts.addKind(key, c)

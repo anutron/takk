@@ -250,7 +250,10 @@ func (f *fixture) enableCustomKind(t *testing.T) {
 	t.Helper()
 	kind := board.Kind{
 		Key: "trial/check", Label: "Trial check", Purpose: "Records a trial check.",
-		Initial: "open", Fields: []board.Field{{Key: "detail", Label: "Detail", Type: board.FieldText, Required: true}},
+		Initial: "open", Fields: []board.Field{
+			{Key: "detail", Label: "Detail", Type: board.FieldText, Required: true},
+			{Key: "evidence", Label: "Evidence", Type: board.FieldText, IntegrationOnly: true},
+		},
 		States:      []board.State{{Key: "open"}, {Key: "done", Terminal: true}},
 		Transitions: []board.Transition{{Key: "confirm", From: "open", To: "done", Roles: []board.Role{board.Human}, Feedback: board.FeedbackTransition}},
 	}

@@ -227,19 +227,20 @@ func (s server) migrateItem(r request) {
 
 func (s server) setAttention(r request) {
 	var input struct {
-		Expected int64 `json:"expected_revision"`
-		Read     *bool `json:"read"`
-		Deferred *bool `json:"deferred"`
+		Expected int64  `json:"expected_revision"`
+		Read     *bool  `json:"read"`
+		Deferred *bool  `json:"deferred"`
+		AsHuman  string `json:"as_human"`
 	}
 	if !r.read(&input) {
 		return
 	}
 	switch {
 	case input.Read != nil && input.Deferred == nil:
-		item, err := s.service.SetRead(r.Context(), r.cred, r.id, input.Expected, *input.Read)
+		item, err := s.service.SetReadAs(r.Context(), r.cred, r.id, input.Expected, *input.Read, input.AsHuman)
 		reply(r.ResponseWriter, http.StatusOK, item, err)
 	case input.Deferred != nil && input.Read == nil:
-		item, err := s.service.Defer(r.Context(), r.cred, r.id, input.Expected, *input.Deferred)
+		item, err := s.service.DeferAs(r.Context(), r.cred, r.id, input.Expected, *input.Deferred, input.AsHuman)
 		reply(r.ResponseWriter, http.StatusOK, item, err)
 	default:
 		fail(r.ResponseWriter, board.ErrInvalid)
@@ -249,11 +250,12 @@ func (s server) setAttention(r request) {
 func (s server) respond(r request) {
 	var input struct {
 		Actions []board.Response `json:"actions"`
+		AsHuman string           `json:"as_human"`
 	}
 	if !r.read(&input) {
 		return
 	}
-	results, err := s.service.Respond(r.Context(), r.cred, r.id, input.Actions)
+	results, err := s.service.RespondAs(r.Context(), r.cred, r.id, input.Actions, input.AsHuman)
 	reply(r.ResponseWriter, http.StatusOK, struct {
 		Results []board.ResponseResult `json:"results"`
 	}{results}, err)

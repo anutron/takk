@@ -126,6 +126,7 @@ type Item struct {
 	State              string                     `json:"state"`
 	Terminal           bool                       `json:"terminal"`
 	Revision           int64                      `json:"revision"`
+	StorageGeneration  int64                      `json:"storage_generation,omitempty"`
 	Read               bool                       `json:"read"`
 	AttentionUnread    bool                       `json:"attention_unread"`
 	CreatedAt          time.Time                  `json:"created_at"`
@@ -141,6 +142,7 @@ type Item struct {
 	Choice             string                     `json:"choice,omitempty"`
 	Note               string                     `json:"note,omitempty"`
 	ResolvedBy         string                     `json:"resolved_by,omitempty"`
+	ResolvedByRole     Role                       `json:"resolved_by_role,omitempty"`
 	Annotations        []Annotation               `json:"annotations,omitempty"`
 }
 
@@ -157,9 +159,14 @@ type PostInput struct {
 type UpdateInput struct {
 	Subject *string `json:"subject,omitempty"`
 	Body    *string `json:"body,omitempty"`
-	// Fields merges by key. A JSON null removes that key.
-	Fields map[string]json.RawMessage `json:"fields,omitempty"`
-	Actor  string                     `json:"actor,omitempty"`
+	// Kind changes the pinned definition and replaces Fields.
+	Kind string `json:"kind,omitempty"`
+	// Fields merges by key when the kind stays the same. A JSON null removes that key.
+	Fields                map[string]json.RawMessage `json:"fields,omitempty"`
+	Actor                 string                     `json:"actor,omitempty"`
+	ForceRefresh          bool                       `json:"force_refresh,omitempty"`
+	IntegrationOnlyUpdate bool                       `json:"integration_only_update,omitempty"`
+	ExpectedGeneration    *int64                     `json:"expected_generation,omitempty"`
 }
 
 type ListFilter struct {
@@ -177,6 +184,7 @@ type ItemCounts struct {
 	Deferred int `json:"deferred"`
 	Closed   int `json:"closed"`
 	Unread   int `json:"unread"`
+	Ready    int `json:"ready"`
 }
 
 type Counts struct {
@@ -206,6 +214,9 @@ type Response struct {
 	Note             string       `json:"note,omitempty"`
 	Annotations      []Annotation `json:"annotations,omitempty"`
 	Actor            string       `json:"actor,omitempty"`
+	// Fields patches protected fields atomically with a terminal transition.
+	Fields             map[string]json.RawMessage `json:"fields,omitempty"`
+	ExpectedGeneration *int64                     `json:"expected_generation,omitempty"`
 }
 
 type ResponseResult struct {
@@ -221,6 +232,7 @@ type ResponseResult struct {
 type Receipt struct {
 	ActionID           string              `json:"action_id"`
 	OriginalRevision   int64               `json:"original_revision"`
+	OriginalUpdatedAt  time.Time           `json:"original_updated_at,omitzero"`
 	Action             string              `json:"action"`
 	Result             string              `json:"result"`
 	Item               Item                `json:"item"`
@@ -230,16 +242,19 @@ type Receipt struct {
 	AnnotationOutcomes []AnnotationOutcome `json:"annotation_outcomes,omitempty"`
 	PrincipalID        string              `json:"principal_id"`
 	Actor              string              `json:"actor"`
+	RelayedBy          string              `json:"relayed_by,omitempty"`
 	At                 time.Time           `json:"at"`
 }
 
 type Event struct {
-	ID        int64     `json:"id"`
-	BoardID   int64     `json:"board_id"`
-	ItemID    int64     `json:"item_id"`
-	Revision  int64     `json:"revision"`
-	Operation string    `json:"operation"`
-	At        time.Time `json:"at"`
+	ID          int64     `json:"id"`
+	BoardID     int64     `json:"board_id"`
+	ItemID      int64     `json:"item_id"`
+	Revision    int64     `json:"revision"`
+	Operation   string    `json:"operation"`
+	At          time.Time `json:"at"`
+	PrincipalID string    `json:"principal_id,omitempty"`
+	RelayedBy   string    `json:"relayed_by,omitempty"`
 }
 
 type EventPage struct {

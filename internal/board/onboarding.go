@@ -195,7 +195,7 @@ func (s *Service) resolveSetupItem(ctx context.Context, tx *sql.Tx, boardID, ite
 	if item.Terminal {
 		return nil
 	}
-	result, _, err := s.applyResponse(ctx, tx, setupActor, boardID, Response{
+	result, _, err := s.applyResponse(ctx, tx, setupActor, setupActor, boardID, Response{
 		ActionID: fmt.Sprintf("setup-done-%d", itemID), ItemID: itemID,
 		ExpectedRevision: item.Revision, Action: "done", Note: note,
 	}, time.Now().UTC())
