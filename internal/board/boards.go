@@ -30,8 +30,10 @@ func scanBoard(row interface{ Scan(...any) error }) (boardRecord, error) {
 }
 
 // Scope checks go through the same SQL predicate for collection and direct
-// reads. A denied membership can override a derived project/session membership.
+// reads. Visibility applies to human credentials alongside their original scope.
+// A denied membership can override a derived project/session membership.
 const boardAccess = ` AND b.mode<>'removed-demo' AND b.namespace=? AND (?=0 OR b.id=?) AND
+	(NOT ? OR b.hidden=0) AND
 	(?='' OR b.id IN (SELECT value FROM json_each(NULLIF(?,'')))) AND (
 	?='administrator' OR COALESCE(
 		(SELECT allowed FROM members WHERE board_id=b.id AND principal_id=?),
@@ -42,7 +44,8 @@ const boardAccess = ` AND b.mode<>'removed-demo' AND b.namespace=? AND (?=0 OR b
 func (s *Service) boardArgs(a access) []any {
 	key, _, _ := s.ownership(a)
 	cfg := s.settings()
-	return []any{cfg.Namespace, a.boardID, a.boardID, a.browserBoards, a.browserBoards, a.Role, a.ID, a.ID, a.Role, cfg.Mode, key, key}
+	return []any{cfg.Namespace, a.boardID, a.boardID, a.visibleBoardsOnly, a.browserBoards, a.browserBoards,
+		a.Role, a.ID, a.ID, a.Role, cfg.Mode, key, key}
 }
 
 func (s *Service) boardFor(ctx context.Context, tx *sql.Tx, a access, id int64) (boardRecord, error) {
