@@ -2,7 +2,9 @@
 
 - [x] 1.1 Initialize OpenSpec, document project conventions and write the five founding deltas.
 - [x] 1.2 Add the Go module, central brand constant, version/help entrypoint, Makefile and repository instructions.
-- [ ] 1.3 Get Aaron’s approval on the founding change before starting P0 behavior.
+- [x] 1.3 Get Aaron’s approval on the founding change before starting P0 behavior.
+
+Keep this OpenSpec change active across the build PRs. Archive it in the final implementation stage.
 
 ## 2. P0 core, REST, MCP and Decide
 
