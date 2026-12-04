@@ -98,7 +98,7 @@ func quickstartCommand(ctx context.Context, args []string, in *os.File, out, err
 		return err
 	}
 
-	cfg, link := setup.cfg, setup.link
+	cfg := setup.cfg
 	executable, err := os.Executable()
 	if err != nil {
 		return err
@@ -120,13 +120,6 @@ func quickstartCommand(ctx context.Context, args []string, in *os.File, out, err
 			fmt.Fprintf(out, "Service installed and running under launchd at %s\n", record.Origin)
 		}
 	}
-	if !*noBrowser && openReview(ctx, link) {
-		fmt.Fprintln(out, "Opened Decide in your browser.")
-	} else {
-		fmt.Fprintf(out, "Review link: %s\n", link)
-		fmt.Fprintln(out, "Open the one-use link within 90 seconds.")
-		fmt.Fprintln(out, reviewLinkHelp(cfg.DataDir))
-	}
 	binDir := filepath.Dir(executable)
 	checkout := filepath.Dir(binDir)
 	pluginInstalled := offerClaude(ctx, cfg, checkout, binDir, *wantPlugin, out)
@@ -147,6 +140,19 @@ func quickstartCommand(ctx context.Context, args []string, in *os.File, out, err
 	fmt.Fprintf(out, "  Remove demo: %s demo --reset%s\n", binary, dirFlag)
 	fmt.Fprintf(out, "  Logs: %s\n", filepath.Join(cfg.DataDir, serverLogFile))
 	fmt.Fprintf(out, "  Codex setup: %s\n", filepath.Join(checkout, "docs", "codex.md"))
+
+	link, err := setup.reviewLink(ctx)
+	if err != nil {
+		return err
+	}
+	if !*noBrowser && openReview(ctx, link) {
+		fmt.Fprintln(out, "Opened Decide in your browser.")
+	} else {
+		fmt.Fprintf(out, "Review link: %s\n", link)
+		fmt.Fprintln(out, "Open the one-use link within 90 seconds.")
+		fmt.Fprintln(out, "For a fresh review link, run from your project")
+		fmt.Fprintf(out, "  %s quickstart --no-demo --no-browser%s\n", binary, dirFlag)
+	}
 	return nil
 }
 
@@ -166,7 +172,16 @@ func reviewLinkHelp(dir string) string {
 type quickstartSetup struct {
 	cfg        config.Config
 	configFile string
-	link       string
+	boardIDs   []int64
+	focus      int64
+}
+
+func (setup quickstartSetup) reviewLink(ctx context.Context) (string, error) {
+	cfg, err := config.LoadFor(setup.cfg.DataDir)
+	if err != nil {
+		return "", err
+	}
+	return localReviewLink(ctx, cfg, setup.boardIDs, setup.focus)
 }
 
 func prepareQuickstart(ctx context.Context, dir, project string, out io.Writer, demoEnabled bool) (quickstartSetup, error) {
@@ -243,14 +258,10 @@ func prepareQuickstart(ctx context.Context, dir, project string, out io.Writer, 
 		focus = onboarding.ID
 	}
 	ids = append(ids, active.ID, onboarding.ID)
-	link, err := mintLocalReview(ctx, s, record, cfg.ReviewOrigin(), humanCred, ids, focus)
-	if err != nil {
-		return setup, err
-	}
-	return quickstartSetup{cfg: cfg, configFile: configPath, link: link}, nil
+	return quickstartSetup{cfg: cfg, configFile: configPath, boardIDs: ids, focus: focus}, nil
 }
 
-func localReviewLink(ctx context.Context, cfg config.Config, ids []int64) (string, error) {
+func localReviewLink(ctx context.Context, cfg config.Config, ids []int64, focus int64) (string, error) {
 	token, err := localReviewerToken(cfg)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
@@ -271,7 +282,7 @@ func localReviewLink(ctx context.Context, cfg config.Config, ids []int64) (strin
 		return "", err
 	}
 	defer closeDB()
-	return mintLocalReview(ctx, s, record, cfg.ReviewOrigin(), board.Bearer(token), ids, 0)
+	return mintLocalReview(ctx, s, record, cfg.ReviewOrigin(), board.Bearer(token), ids, focus)
 }
 
 func mintLocalReview(ctx context.Context, s *board.Service, record serverRecord, publicOrigin string, human board.Credential, ids []int64, focus int64) (string, error) {

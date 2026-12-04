@@ -102,10 +102,12 @@ func TestOnboardingInChromium(t *testing.T) {
 	t.Setenv(brand.EnvPrefix()+"PORT", strconv.Itoa(desktop.Port))
 	setup, err := prepareQuickstart(t.Context(), filepath.Dir(desktop.Config), "example-project", io.Discard, false)
 	browserCheck(t, err)
-	if !strings.HasPrefix(setup.link, "https://"+brand.DomainHost+"/decide?") {
+	link, err := setup.reviewLink(t.Context())
+	browserCheck(t, err)
+	if !strings.HasPrefix(link, "https://"+brand.DomainHost+"/decide?") {
 		t.Fatal("fresh review link did not adopt the confirmed HTTPS origin")
 	}
-	checkDomainReview(t, desktop.Origin, setup.link)
+	checkDomainReview(t, desktop.Origin, link)
 }
 
 func checkDomainReview(t *testing.T, listener, link string) {
@@ -196,10 +198,12 @@ func launchOnboardingBrowserFixture(t *testing.T, root, home, fakeBin string) on
 	}
 	setup, err := prepareQuickstart(t.Context(), data, "example-project", io.Discard, true)
 	browserCheck(t, err)
+	link, err := setup.reviewLink(t.Context())
+	browserCheck(t, err)
 	token, err := os.ReadFile(tokenFilePath(cfg, "example-project"))
 	browserCheck(t, err)
 	return onboardingBrowserFixture{
-		Launch: setup.link, Origin: fmt.Sprintf("http://127.0.0.1:%d", address.Port), Agent: strings.TrimSpace(string(token)),
+		Launch: link, Origin: fmt.Sprintf("http://127.0.0.1:%d", address.Port), Agent: strings.TrimSpace(string(token)),
 		Config: setup.configFile, Mapping: filepath.Join(home, ".puma-dev", brand.Name), Healthy: ready, Port: address.Port,
 		Binary: filepath.Join(fakeBin, "puma-dev"), Resolver: filepath.Join(resolverDir, "board"),
 		Plist: filepath.Join(home, "Library", "LaunchAgents", "io.puma.dev.plist"),

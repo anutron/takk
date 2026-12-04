@@ -57,7 +57,7 @@ func decideCommand(ctx context.Context, cfg config.Config, args []string, out, e
 	}
 	token := os.Getenv(tokenEnv)
 	if token == "" && *publicOrigin == "" && cfg.Listen == "127.0.0.1" && *principal == "" {
-		link, err := localReviewLink(ctx, cfg, ids)
+		link, err := localReviewLink(ctx, cfg, ids, 0)
 		if err != nil {
 			return err
 		}
