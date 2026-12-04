@@ -99,37 +99,56 @@ func initCommand(ctx context.Context, cfg config.Config, s *board.Service, cwd s
 		sessionKey = name + "/" + *session
 		id = fmt.Sprintf("session-agent-%x", sha256.Sum256([]byte(sessionKey)))
 	}
-	p := board.Principal{ID: id, Role: board.Agent, Project: name, Session: sessionKey,
-		Grants: board.GrantRead | board.GrantPost | board.GrantUpdate | board.GrantRespond | board.GrantInbox}
+	p := projectPrincipal(id, name, sessionKey)
 	path := tokenFilePath(cfg, file)
-	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+	if _, _, err := fileCredential(ctx, cfg, s, "tokens", filepath.Base(path), p, false); err != nil {
 		return err
+	}
+	_, err := fmt.Fprintf(out, "Registered project %q and wrote its credential to %s\n", name, path)
+	return err
+}
+
+func projectPrincipal(id, project, session string) board.Principal {
+	return board.Principal{ID: id, Role: board.Agent, Project: project, Session: session,
+		Grants: board.GrantRead | board.GrantPost | board.GrantUpdate | board.GrantRespond | board.GrantInbox}
+}
+
+func fileCredential(ctx context.Context, cfg config.Config, s *board.Service, directory, filename string, p board.Principal, reuse bool) (string, bool, error) {
+	secret, reused, err := registerFileCredential(ctx, cfg, s, directory, filename, p, reuse)
+	if err != nil {
+		return "", false, fmt.Errorf("credential for %s: %w", p.ID, err)
+	}
+	return secret, reused, nil
+}
+
+func registerFileCredential(ctx context.Context, cfg config.Config, s *board.Service, directory, filename string, p board.Principal, reuse bool) (string, bool, error) {
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		return "", false, err
 	}
 	root, err := os.OpenRoot(cfg.DataDir)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	defer root.Close()
-	if err := root.MkdirAll("tokens", 0o700); err != nil {
-		return err
+	if err := root.MkdirAll(directory, 0o700); err != nil {
+		return "", false, err
 	}
-	tokenDir, err := root.OpenRoot("tokens")
+	tokenDir, err := root.OpenRoot(directory)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	defer tokenDir.Close()
 	info, err := tokenDir.Stat(".")
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	if info.Mode().Perm()&0o077 != 0 {
-		return errors.New("token directory must be private to the current user")
+		return "", false, errors.New("token directory must be private to the current user")
 	}
-	filename := filepath.Base(path)
 	// Serialize the database and file changes across concurrent CLI invocations.
 	lock, err := tokenDir.Open(".")
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	defer lock.Close()
 	for {
@@ -139,30 +158,48 @@ func initCommand(ctx context.Context, cfg config.Config, s *board.Service, cwd s
 		}
 	}
 	if err != nil {
-		return err
+		return "", false, err
+	}
+	if reuse {
+		info, err := tokenDir.Lstat(filename)
+		if err == nil && info.Mode().IsRegular() && info.Mode().Perm() == 0600 {
+			raw, err := tokenDir.ReadFile(filename)
+			if err != nil {
+				return "", false, err
+			}
+			secret := strings.TrimSpace(string(raw))
+			valid, err := s.MatchesUnrestrictedCredential(ctx, board.Bearer(secret), p)
+			if err != nil && !errors.Is(err, board.ErrUnauthenticated) {
+				return "", false, err
+			}
+			if valid {
+				return secret, true, nil
+			}
+		} else if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return "", false, err
+		}
 	}
 	earlier, err := s.Tokens(ctx)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	issued, err := s.CreateToken(ctx, p, time.Time{}, 0)
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	if err := writePrivateFile(tokenDir, filename, ".token-"+issued.ID, issued.Secret+"\n"); err != nil {
 		_ = s.RevokeToken(ctx, issued.ID)
-		return err
+		return "", false, err
 	}
 	// A replacement retires the credentials it supersedes.
 	for _, t := range earlier {
 		if t.PrincipalID == p.ID && !t.Revoked {
 			if err := s.RevokeToken(ctx, t.ID); err != nil {
-				return err
+				return "", false, err
 			}
 		}
 	}
-	_, err = fmt.Fprintf(out, "Registered project %q and wrote its credential to %s\n", name, path)
-	return err
+	return issued.Secret, false, nil
 }
 
 // writePrivateFile replaces path atomically with a user-only file.

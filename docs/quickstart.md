@@ -1,50 +1,55 @@
-# Quickstart for the local Claude Code trial
+# Quickstart
 
-Before loading the plugin into a real Claude Code session, move this
-repository to `argus-foundry` or get approval in `#ai-help-desk` under
-company policy. The commands below are for Aaron to run after that gate.
-
-## 1. Build, initialize and serve
-
-From the repository root in the first terminal, build the binary and set up
-a fresh data directory and trial project. Use an unused port if 17337 is
-already taken. Keep the same port and data directory in all three terminals.
+Run this from the checkout on macOS or Linux with Go installed.
 
 ```sh
-make build
-export TAKK_CHECKOUT="$PWD"
-export PATH="$TAKK_CHECKOUT/bin:$PATH"
-export TAKK_TRIAL="$(mktemp -d)"
-export TAKK_DATA_DIR="$TAKK_TRIAL/data"
-export TAKK_PORT=17337
-unset TAKK_CONFIG TAKK_LISTEN_ADDRESS TAKK_TOKEN TAKK_TOKEN_FILE TAKK_AUTOSTART
-mkdir "$TAKK_TRIAL/trial-project"
-cd "$TAKK_TRIAL/trial-project"
-takk init
-printf 'Checkout: %s\nTrial: %s\n' "$TAKK_CHECKOUT" "$TAKK_TRIAL"
-takk serve
+./quickstart.sh
 ```
 
-Leave the server running in the foreground. In another terminal, confirm
-that `curl -fsS -o /dev/null -w '%{http_code}\n' http://127.0.0.1:17337/healthz`
-prints `204`. The SQLite database is in `$TAKK_DATA_DIR/board.sqlite`.
+Quickstart builds the CLI, creates or reuses the local data and preferences,
+registers the current project and a human reviewer, and waits for the
+background server at `http://127.0.0.1:7337`. Accept the demo to open a sample
+decision, FYI, action and todo in Decide. If the browser is unavailable,
+quickstart prints a one-use link. Open it within 90 seconds. Rerunning
+quickstart gives you a fresh link and reuses the existing server and demo.
 
-## 2. Post a decision in Claude Code
+## Preferences and server commands
 
-In the second terminal, replace the first two paths with the values from
-step 1. Launch a vanilla Claude Code session with the plugin loaded for
-that session.
+Quickstart prints the path to `config.toml`. Set `board.mode` to `project`,
+`session` or `named`. For named mode, also set `board.name`. Use
+`board.allow_override` to control manual board selection, `kinds` to set
+enabled item kinds and `port` to change the local listener port. Stop the
+server and rerun quickstart to apply changes.
 
 ```sh
-export TAKK_CHECKOUT='/absolute/path/to/takk'
-export TAKK_TRIAL='/absolute/path/to/the/temp-directory'
-export PATH="$TAKK_CHECKOUT/bin:$PATH"
-export TAKK_DATA_DIR="$TAKK_TRIAL/data"
-export TAKK_PORT=17337
-unset TAKK_CONFIG TAKK_LISTEN_ADDRESS TAKK_TOKEN TAKK_TOKEN_FILE TAKK_AUTOSTART
-cd "$TAKK_TRIAL/trial-project"
-claude --plugin-dir "$TAKK_CHECKOUT/plugin"
+bin/takk status
+bin/takk stop
+./quickstart.sh
+bin/takk demo --reset
 ```
+
+The data directory holds the detached server's `server.log`, its
+`server.pid` runtime record, the private credential files and
+`board.sqlite`. Use `--data-dir /path/to/data` consistently on quickstart,
+status, stop and demo commands to work with a separate installation. For
+`takk decide BOARD_ID` or the MCP proxy, set `TAKK_DATA_DIR` to that same
+directory.
+
+For a headless run, use `./quickstart.sh --yes --no-browser`. Non-interactive
+runs create the demo and decline the Claude plugin offer by default. Add
+`--no-demo` to open the project board directly.
+
+## Try the Claude Code plugin
+
+Company policy allows loading the plugin in a real Claude Code session
+after this repository moves to `argus-foundry`.
+
+Accept the optional Claude prompt or use `--install-plugin` to print a
+`claude --plugin-dir …` command with the matching binary location, data
+directory and port. Run that command from the project quickstart registered,
+after the repository transfer. It loads the mod, board skills
+and MCP connection for that session. For Codex, use the separate
+[Codex setup](codex.md).
 
 Give Claude this prompt, then leave its composer empty after it finishes
 posting.
@@ -56,42 +61,13 @@ posting.
 
 The band above the prompt should show one open item. Run `/board` to confirm
 the decision appears, then close the pane before trying the idle wake.
-
-## 3. Answer in Decide and watch the session wake
-
-In the third terminal, set the same checkout, trial path and port as in
-step 2. Replace `123` with the board ID Claude reported. These commands
-create a local reviewer and grant it membership on that board.
-
-```sh
-export TAKK_CHECKOUT='/absolute/path/to/takk'
-export TAKK_TRIAL='/absolute/path/to/the-temp-directory'
-export PATH="$TAKK_CHECKOUT/bin:$PATH"
-export TAKK_DATA_DIR="$TAKK_TRIAL/data"
-export TAKK_PORT=17337
-unset TAKK_CONFIG TAKK_LISTEN_ADDRESS TAKK_TOKEN TAKK_TOKEN_FILE
-board_id=123
-reviewer_token="$(takk token create -role human trial-reviewer)"
-admin_token="$(takk token create -role administrator trial-admin)"
-curl -fsS --request PUT \
-  --header "Authorization: Bearer $admin_token" \
-  --header 'Content-Type: application/json' \
-  --data '{"allowed":true}' \
-  "http://127.0.0.1:$TAKK_PORT/api/v1/boards/$board_id/members/trial-reviewer"
-TAKK_TOKEN="$reviewer_token" takk decide "$board_id"
-unset admin_token reviewer_token
-```
-
-Open the printed link in your browser within 90 seconds. Choose **Gradual
-rollout**, add a note, and click **Submit**. In Claude Code, watch the open
-count drop and the answered count appear while the answer is pending. With
-the composer empty and the session idle, the mod submits a fixed hint.
-Claude should pull the answer, read its receipt, and acknowledge it. The
-answered count can clear quickly once Claude acknowledges the answer. A
-second pull after acknowledgment should show no pending notice.
-
-Stop the server with Ctrl+C in its terminal. If you restart the local
-server, reuse the same data directory to see the board history.
+Rerun `./quickstart.sh --no-demo` to open the project board as the local
+reviewer. Choose **Gradual rollout**, add a note, and click **Submit**. In
+Claude Code, watch the open count drop and the answered count appear while
+the answer is pending. With the composer empty and the session idle, the mod
+submits a fixed hint. Claude should pull the answer, read its receipt and
+acknowledge it. The answered count can clear quickly once Claude acknowledges
+the answer. A second pull after acknowledgment should show no pending notice.
 
 ## Manual trial checklist
 
@@ -99,8 +75,8 @@ server, reuse the same data directory to see the board history.
   `/board`, `/board deferred`, and `/board history` at regular and narrow
   terminal widths. Check that long rows remain readable and the pane exits
   cleanly.
-- **Fresh Claude Code launch (3.2).** After the approval or repository
-  transfer, verify tool discovery and the two board skills in a fresh
+- **Fresh Claude Code launch (3.2).** After the repository transfer to
+  `argus-foundry`, verify tool discovery and the two board skills in a fresh
   session with `--plugin-dir`.
 - **Claude Code wake, reload and coexistence (3.3).** Stage an answer while
   the composer has unsent text, while a dialog is open, and while a prompt

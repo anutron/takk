@@ -1,0 +1,196 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"context"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/cookiejar"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/anutron/takk/internal/board"
+	"github.com/anutron/takk/internal/brand"
+)
+
+func TestQuickstart(t *testing.T) {
+	root := t.TempDir()
+	checkout, err := filepath.Abs("..")
+	check(t, err)
+	home, data, fakeBin := filepath.Join(root, "home"), filepath.Join(root, "data"), filepath.Join(root, "bin")
+	check(t, os.Mkdir(home, 0700))
+	check(t, os.Mkdir(fakeBin, 0700))
+	marker := filepath.Join(root, "claude-ran")
+	check(t, os.WriteFile(filepath.Join(fakeBin, "claude"), []byte("#!/bin/sh\nprintf called > \"$CLAUDE_MARKER\"\n"), 0700))
+	listener, err := net.Listen("tcp4", "127.0.0.1:0")
+	check(t, err)
+	address := listener.Addr().(*net.TCPAddr)
+	check(t, listener.Close())
+	f := &fixture{
+		binary: filepath.Join(checkout, "bin", brand.Name), project: checkout,
+		origin: "http://" + address.String(), client: &http.Client{Timeout: time.Second},
+		env: []string{"PATH=" + fakeBin + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + home,
+			"XDG_CONFIG_HOME=" + home, brand.EnvPrefix() + "PORT=" + fmt.Sprint(address.Port), "CLAUDE_MARKER=" + marker},
+	}
+	dataFlag := "--data-dir=" + data
+	t.Cleanup(func() {
+		if _, err := os.Stat(f.binary); err == nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			_ = f.command(ctx, "", "stop", dataFlag).Run()
+		}
+	})
+	// Use the developer's existing Go caches with a temporary application home.
+	cacheEnv := exec.CommandContext(t.Context(), "go", "env", "GOCACHE", "GOMODCACHE")
+	cachePaths, err := cacheEnv.Output()
+	check(t, err)
+	caches := strings.Split(strings.TrimSpace(string(cachePaths)), "\n")
+	f.env = append(f.env, "GOCACHE="+caches[0], "GOMODCACHE="+caches[1])
+	run := func(command string, arguments ...string) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 90*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, command, arguments...)
+		cmd.Dir, cmd.Env = checkout, f.env
+		output, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%s: %v\n%s", command, err, output)
+		}
+		return string(output)
+	}
+	openLink := func(output string) (*url.URL, string) {
+		t.Helper()
+		for _, line := range strings.Split(output, "\n") {
+			_, value, ok := strings.Cut(line, "Review link: ")
+			if ok {
+				link, err := url.Parse(value)
+				check(t, err)
+				fragment, err := url.ParseQuery(link.Fragment)
+				check(t, err)
+				if link.Path != "/decide" || link.Host != address.String() || len(fragment.Get("ticket")) != 43 {
+					t.Fatal("invalid review link")
+				}
+				return link, fragment.Get("ticket")
+			}
+		}
+		t.Fatal("review URL missing")
+		return nil, ""
+	}
+	first := run("./quickstart.sh", "--yes", "--no-browser", dataFlag)
+	link, ticket := openLink(first)
+	t.Logf("Quickstart transcript\n%s", strings.ReplaceAll(first, ticket, "[one-use ticket redacted]"))
+	if strings.Contains(first, "claude --plugin-dir") {
+		t.Fatal("default accepted the plugin offer")
+	}
+	f.rest(t, f.client, "GET", "/healthz", "", "", 204, nil)
+	jar, err := cookiejar.New(nil)
+	check(t, err)
+	browser := &http.Client{Jar: jar, Timeout: time.Second}
+	session := decode[board.HumanSession](t, f.rest(t, browser, "POST", "/api/v1/human-sessions", "", "", 201, args{"ticket": ticket}))
+	if !session.CanRespond {
+		t.Fatal("quickstart reviewer cannot respond")
+	}
+	demoPath := "/api/v1/boards/" + link.Query().Get("board")
+	items := func() []board.Item {
+		return decode[struct{ Items []board.Item }](t, f.rest(t, browser, "GET", demoPath+"/items", "", "", 200, nil)).Items
+	}
+	firstItems := items()
+	var kinds []string
+	var sampleDecision board.Item
+	for _, item := range firstItems {
+		kinds = append(kinds, item.Kind)
+		if item.Kind == "decision" {
+			sampleDecision = item
+		}
+	}
+	slices.Sort(kinds)
+	if !slices.Equal(kinds, []string{"action", "decision", "fyi", "todo"}) {
+		t.Fatalf("unexpected demo kinds: %v", kinds)
+	}
+	credentials, err := filepath.Glob(filepath.Join(data, "tokens", "*.token"))
+	check(t, err)
+	if len(credentials) != 1 {
+		t.Fatal("expected one project credential")
+	}
+	credentialPath := credentials[0]
+	credential, err := os.ReadFile(credentialPath)
+	check(t, err)
+	for _, private := range []string{credentialPath, filepath.Join(data, "local", "reviewer.token"), filepath.Join(data, "server.pid"), filepath.Join(data, "server.log")} {
+		mode, err := os.Stat(private)
+		check(t, err)
+		if mode.Mode().Perm() != 0600 {
+			t.Fatalf("insecure permissions on %s", filepath.Base(private))
+		}
+	}
+	reviewer, err := os.ReadFile(filepath.Join(data, "local", "reviewer.token"))
+	check(t, err)
+	if strings.Contains(first, strings.TrimSpace(string(credential))) || strings.Contains(first, strings.TrimSpace(string(reviewer))) {
+		t.Fatal("quickstart printed a durable credential")
+	}
+	status := run(f.binary, "status", dataFlag)
+	second := run(f.binary, "quickstart", "--yes", "--no-browser", "--install-plugin", dataFlag)
+	again, fresh := openLink(second)
+	after, err := os.ReadFile(credentialPath)
+	check(t, err)
+	if fresh == ticket || again.Query().Get("board") != link.Query().Get("board") ||
+		string(after) != string(credential) || len(items()) != len(firstItems) || run(f.binary, "status", dataFlag) != status {
+		t.Fatal("second setup did not reuse the server, board and credentials with a new ticket")
+	}
+	if !strings.Contains(second, "claude --plugin-dir") {
+		t.Fatal("explicit plugin option did not provide a launch command")
+	}
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("plugin hint executed Claude")
+	}
+	answer := args{"actions": []board.Response{{ActionID: "try-demo", ItemID: sampleDecision.ID,
+		ExpectedRevision: sampleDecision.Revision, Action: "answer", Choice: "gradual"}}}
+	results := decode[struct{ Results []board.ResponseResult }](t,
+		f.rest(t, browser, "POST", demoPath+"/responses", "", session.CSRF, 200, answer)).Results
+	if len(results) != 1 || results[0].Receipt == nil || results[0].Receipt.Choice != "gradual" {
+		t.Fatal("sample recommendation was not actionable")
+	}
+	run(f.binary, "demo", "--reset", dataFlag)
+	f.rest(t, browser, "GET", demoPath+"/items", "", "", 403, nil)
+	f.rest(t, browser, "POST", "/api/v1/human-sessions", "", "", 403, args{"ticket": fresh})
+	projectOutput := run(f.binary, "quickstart", "--yes", "--no-browser", "--no-demo", dataFlag)
+	projectLink, projectTicket := openLink(projectOutput)
+	if projectLink.Query().Get("board") == link.Query().Get("board") {
+		t.Fatal("demo and project share a board")
+	}
+	f.rest(t, browser, "POST", "/api/v1/human-sessions", "", "", 201, args{"ticket": projectTicket})
+	f.env = append(f.env, brand.EnvPrefix()+"DATA_DIR="+data)
+	_, localTicket := openLink("Review link: " + run(f.binary, "decide", projectLink.Query().Get("board")))
+	f.rest(t, browser, "POST", "/api/v1/human-sessions", "", "", 201, args{"ticket": localTicket})
+	run(f.binary, "stop", dataFlag)
+	if response, err := f.client.Get(f.origin + "/healthz"); err == nil {
+		response.Body.Close()
+		t.Fatal("server still answering after stop")
+	}
+	if output := run(f.binary, "status", dataFlag); !strings.Contains(output, "stopped") {
+		t.Fatal("status did not report shutdown")
+	}
+	imposter, err := net.Listen("tcp4", address.String())
+	check(t, err)
+	unrelated := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("quickstart sent a credential to an unrelated listener")
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})}
+	defer unrelated.Close()
+	go func() { _ = unrelated.Serve(imposter) }()
+	cmd := f.command(t.Context(), "", "quickstart", "--yes", "--no-browser", dataFlag)
+	output, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(output), "server exited during startup") {
+		t.Fatalf("quickstart did not report the occupied port: %v\n%s", err, output)
+	}
+	f.rest(t, f.client, "GET", "/healthz", "", "", 204, nil)
+}

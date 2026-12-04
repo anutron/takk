@@ -141,6 +141,12 @@ func (s *Service) Authenticate(ctx context.Context, cred Credential) (Principal,
 	return authorized(ctx, s, cred, 0, func(_ *sql.Tx, a access) (Principal, error) { return a.Principal, nil })
 }
 
+func (s *Service) MatchesUnrestrictedCredential(ctx context.Context, cred Credential, p Principal) (bool, error) {
+	return authorized(ctx, s, cred, 0, func(_ *sql.Tx, a access) (bool, error) {
+		return !cred.browser && a.boardID == 0 && a.Principal == p, nil
+	})
+}
+
 func validRole(role Role) bool {
 	switch role {
 	case Administrator, Integration, Agent, Human:

@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"time"
 
 	"github.com/anutron/takk/internal/board"
@@ -17,9 +19,26 @@ import (
 var mounts []func(*http.ServeMux, *board.Service) error
 
 func runServer(ctx context.Context, cfg config.Config, service *board.Service) error {
+	ctx, stop := context.WithCancel(ctx)
+	defer stop()
+	managed := cfg.Listen == "127.0.0.1"
+	if managed {
+		lock, err := lockFile(ctx, filepath.Join(cfg.DataDir, "serve.lock"), false)
+		if err != nil {
+			return err
+		}
+		if lock == nil {
+			return errors.New("a local server already owns this data directory")
+		}
+		defer lock.Close()
+	}
+	var instance string
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
+		if instance != "" {
+			w.Header().Set(instanceHeader, instance)
+		}
 		w.WriteHeader(http.StatusNoContent)
 	})
 	for _, mount := range mounts {
@@ -42,11 +61,23 @@ func runServer(ctx context.Context, cfg config.Config, service *board.Service) e
 	scheme := "http"
 	if cfg.TLSCertFile != "" {
 		scheme = "https"
+	}
+	origin := fmt.Sprintf("%s://%s", scheme, listener.Addr())
+	if managed {
+		record, err := registerServer(cfg, origin)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(filepath.Join(cfg.DataDir, serverPIDFile))
+		record.install(mux, stop)
+		instance = record.instance()
+	}
+	if cfg.TLSCertFile != "" {
 		go func() { result <- server.ServeTLS(listener, cfg.TLSCertFile, cfg.TLSKeyFile) }()
 	} else {
 		go func() { result <- server.Serve(listener) }()
 	}
-	fmt.Printf("Listening on %s://%s\n", scheme, listener.Addr())
+	fmt.Printf("Listening on %s\n", origin)
 	select {
 	case err := <-result:
 		return err

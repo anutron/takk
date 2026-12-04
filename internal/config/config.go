@@ -33,19 +33,34 @@ type Ownership struct {
 }
 
 func Load() (Config, error) {
+	return LoadFor("")
+}
+
+func DataDir(dir string) (string, error) {
 	prefix := brand.EnvPrefix()
-	dir := os.Getenv(prefix + "DATA_DIR")
 	if dir == "" {
-		root, err := os.UserConfigDir()
-		if err != nil {
-			return Config{}, err
-		}
-		dir = filepath.Join(root, brand.Name)
+		dir = os.Getenv(prefix + "DATA_DIR")
+	}
+	if dir != "" {
+		return filepath.Abs(dir)
+	}
+	root, err := os.UserConfigDir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(root, brand.Name), nil
+}
+
+func LoadFor(dir string) (Config, error) {
+	prefix := brand.EnvPrefix()
+	dir, err := DataDir(dir)
+	if err != nil {
+		return Config{}, err
 	}
 	path := os.Getenv(prefix + "CONFIG")
 	required := path != ""
 	if !required {
-		path = filepath.Join(dir, "config.toml")
+		path = (Config{DataDir: dir}).ConfigPath()
 	}
 	cfg := Config{
 		DataDir: dir, Listen: "127.0.0.1", Port: 7337,
@@ -101,6 +116,7 @@ func (c Config) ValidateListener() error {
 
 func (c Config) Address() string      { return net.JoinHostPort(c.Listen, strconv.Itoa(c.Port)) }
 func (c Config) DatabasePath() string { return filepath.Join(c.DataDir, "board.sqlite") }
+func (c Config) ConfigPath() string   { return filepath.Join(c.DataDir, "config.toml") }
 func (c Config) Settings() board.Settings {
 	return board.Settings{Mode: c.Board.Mode, Namespace: c.Board.Namespace, Name: c.Board.Name,
 		AllowOverride: c.Board.AllowOverride, EnabledKinds: c.Kinds, EventRetention: c.EventRetention}
