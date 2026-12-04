@@ -12,6 +12,10 @@ import (
 // These types describe the board resources exchanged over REST.
 type (
 	Board             = board.Board
+	BoardPatch        = board.BoardPatch
+	BoardCount        = board.BoardCount
+	ImportItem        = board.ImportItem
+	ImportReceipt     = board.ImportReceipt
 	OwnershipMode     = board.OwnershipMode
 	Item              = board.Item
 	PostInput         = board.PostInput
@@ -39,6 +43,7 @@ type (
 	ReceiptRef        = board.ReceiptRef
 	Notice            = board.Notice
 	HumanSession      = board.HumanSession
+	ReturnLink        = board.ReturnLink
 	SettingsView      = api.SettingsView
 	SettingField      = config.SettingField
 	SettingOption     = config.SettingOption
@@ -58,6 +63,7 @@ const (
 	FieldEnum          = board.FieldEnum
 	FieldReference     = board.FieldReference
 	FieldOptions       = board.FieldOptions
+	FieldJSON          = board.FieldJSON
 	FeedbackSilent     = board.FeedbackSilent
 	FeedbackComment    = board.FeedbackComment
 	FeedbackAnswer     = board.FeedbackAnswer
@@ -75,8 +81,17 @@ type BoardList struct {
 }
 
 type CreateBoardRequest struct {
-	Name   string `json:"name"`
-	Select bool   `json:"select_for_session"`
+	Name        string `json:"name"`
+	Select      bool   `json:"select_for_session"`
+	ExternalKey string `json:"external_key,omitempty"`
+}
+
+type BoardCountsResult struct {
+	Boards []BoardCount `json:"boards"`
+}
+
+type ImportItemsResult struct {
+	Items []Item `json:"items"`
 }
 
 type BoardSelection struct {
@@ -138,7 +153,7 @@ type InboxResult struct {
 }
 
 type AckInboxRequest struct {
-	BoardID   int64   `json:"board_id"`
+	BoardID   int64   `json:"board_id,omitempty"`
 	NoticeIDs []int64 `json:"notice_ids"`
 }
 
@@ -170,8 +185,9 @@ type AgentSession struct {
 }
 
 type HumanTicketRequest struct {
-	PrincipalID string  `json:"principal_id"`
-	BoardIDs    []int64 `json:"board_ids"`
+	PrincipalID string      `json:"principal_id"`
+	BoardIDs    []int64     `json:"board_ids"`
+	ReturnLink  *ReturnLink `json:"return_link,omitempty"`
 }
 
 type HumanTicket struct {

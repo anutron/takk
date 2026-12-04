@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 
 	"github.com/argus-foundry/takk/internal/board"
@@ -21,7 +22,7 @@ func TestLoad(t *testing.T) {
 		t.Fatalf("defaults: %+v, %v", cfg, err)
 	}
 	path := filepath.Join(dir, "other.toml")
-	if err := os.WriteFile(path, []byte("port = 8080\nkinds = [\"todo\", \"custom/work\"]\n[board]\nmode = \"named\"\nname = \"shared\"\nallow_override = false\n"), 0600); err != nil {
+	if err := os.WriteFile(path, []byte("port = 8080\nkinds = [\"todo\", \"custom/work\"]\ntrusted_origins = [\"http://100.64.1.2:7743\", \"https://host.ts.net:7743\"]\ntrust_forwarded_headers = true\n[board]\nmode = \"named\"\nname = \"shared\"\nallow_override = false\n"), 0600); err != nil {
 		t.Fatal(err)
 	}
 	t.Setenv(prefix+"CONFIG", path)
@@ -29,6 +30,12 @@ func TestLoad(t *testing.T) {
 	cfg, err = Load()
 	if err != nil || cfg.Address() != "127.0.0.1:8081" || cfg.Board.Name != "shared" || cfg.Board.AllowOverride || len(cfg.Kinds) != 2 {
 		t.Fatalf("overrides: %+v, %v", cfg, err)
+	}
+	if want := []string{"http://100.64.1.2:7743", "https://host.ts.net:7743"}; !slices.Equal(cfg.Settings().TrustedOrigins, want) {
+		t.Fatalf("trusted origins: %v", cfg.Settings().TrustedOrigins)
+	}
+	if !cfg.Settings().TrustForwardedHeaders {
+		t.Fatal("forwarding opt-in did not reach board settings")
 	}
 	t.Setenv(prefix+"LISTEN_ADDRESS", "0.0.0.0")
 	if _, err := Load(); err == nil {

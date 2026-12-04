@@ -50,6 +50,10 @@ func (s *Service) SetSettings(settings Settings) error {
 		settings.EnabledKinds = []string{"decision", "fyi", "action", "todo"}
 	}
 	settings.EnabledKinds = append([]string{}, settings.EnabledKinds...)
+	settings.TrustedOrigins = append([]string(nil), settings.TrustedOrigins...)
+	if settings.HumanSessionBoardLimit == 0 {
+		settings.HumanSessionBoardLimit = MaxReviewBoards
+	}
 	s.current.Store(&settings)
 	return nil
 }
@@ -74,8 +78,13 @@ func (settings Settings) Validate() error {
 	default:
 		return fmt.Errorf("%w: unknown board ownership mode", ErrInvalid)
 	}
-	if !validText(settings.Namespace, 128, true) || settings.EventRetention < 0 {
+	if !validText(settings.Namespace, 128, true) || settings.EventRetention < 0 || settings.HumanSessionBoardLimit < 0 {
 		return ErrInvalid
+	}
+	for index, origin := range settings.TrustedOrigins {
+		if !validTrustedOrigin(origin) {
+			return fmt.Errorf("%w: trusted_origins entry %d must use canonical HTTP(S) spelling with no path or default port", ErrInvalid, index+1)
+		}
 	}
 	return ValidateKindKeys(settings.EnabledKinds)
 }
@@ -115,6 +124,8 @@ type access struct {
 }
 
 func (a access) has(grant Grant) bool { return a.Role == Administrator || a.Grants&grant == grant }
+
+func (a access) isIntegration() bool { return a.Role == Administrator || a.Role == Integration }
 
 func (s *Service) withAccess(ctx context.Context, tx *sql.Tx, cred Credential, grant Grant) (access, error) {
 	var a access

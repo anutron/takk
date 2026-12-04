@@ -24,12 +24,15 @@ const (
 )
 
 type Settings struct {
-	Mode           OwnershipMode
-	Namespace      string
-	Name           string
-	AllowOverride  bool
-	EnabledKinds   []string
-	EventRetention int
+	Mode                   OwnershipMode
+	Namespace              string
+	Name                   string
+	AllowOverride          bool
+	EnabledKinds           []string
+	EventRetention         int
+	HumanSessionBoardLimit int
+	TrustedOrigins         []string
+	TrustForwardedHeaders  bool
 }
 
 type Role string
@@ -91,10 +94,25 @@ func (IssuedToken) String() string   { return "[issued token]" }
 func (IssuedToken) GoString() string { return "[issued token]" }
 
 type Board struct {
-	ID    int64         `json:"id"`
-	Name  string        `json:"name"`
-	Mode  OwnershipMode `json:"mode"`
-	Owner string        `json:"owner"`
+	ID            int64         `json:"id"`
+	Name          string        `json:"name"`
+	Mode          OwnershipMode `json:"mode"`
+	Owner         string        `json:"owner"`
+	ExternalKey   string        `json:"external_key,omitempty"`
+	ParentBoardID int64         `json:"parent_board_id,omitempty"`
+	SortOrder     int           `json:"sort_order"`
+	Title         string        `json:"title"`
+	Hidden        bool          `json:"hidden"`
+}
+
+// BoardPatch changes only supplied properties. Zero clears the parent and an
+// empty external key removes it.
+type BoardPatch struct {
+	ExternalKey   *string `json:"external_key,omitempty"`
+	ParentBoardID *int64  `json:"parent_board_id,omitempty"`
+	SortOrder     *int    `json:"sort_order,omitempty"`
+	Title         *string `json:"title,omitempty"`
+	Hidden        *bool   `json:"hidden,omitempty"`
 }
 
 type Item struct {
@@ -122,6 +140,8 @@ type Item struct {
 	Outcome            string                     `json:"outcome,omitempty"`
 	Choice             string                     `json:"choice,omitempty"`
 	Note               string                     `json:"note,omitempty"`
+	ResolvedBy         string                     `json:"resolved_by,omitempty"`
+	Annotations        []Annotation               `json:"annotations,omitempty"`
 }
 
 type PostInput struct {
@@ -162,6 +182,11 @@ type ItemCounts struct {
 type Counts struct {
 	ItemCounts
 	ByKind map[string]ItemCounts `json:"by_kind"`
+}
+
+type BoardCount struct {
+	BoardID int64 `json:"board_id"`
+	Counts
 }
 
 type Snapshot struct {
@@ -228,6 +253,7 @@ type ReceiptRef struct {
 	ActionID    string `json:"action_id"`
 	Action      string `json:"action"`
 	PrincipalID string `json:"principal_id"`
+	Actor       string `json:"actor,omitempty"`
 	ItemID      int64  `json:"item_id"`
 	Result      string `json:"result"`
 }

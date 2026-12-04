@@ -60,7 +60,7 @@ func (s *Service) PrepareOnboarding(ctx context.Context, human Credential) (Boar
 		}
 		b, err = scanBoard(tx.QueryRowContext(ctx, `INSERT INTO boards(namespace,mode,ownership_key,name,owner,kinds)
 			VALUES(?,?,'setup','Getting started',?,'["decision","action","fyi","todo"]')
-			RETURNING id,name,mode,owner,ownership_key,kinds,event_head,event_floor`,
+			RETURNING `+boardColumns,
 			s.settings().Namespace, onboardingMode, reviewer.ID))
 		if err != nil {
 			return Board{}, err

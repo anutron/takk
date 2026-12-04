@@ -228,7 +228,9 @@
   }
   function message(text){if(!finished&&!expired)$('status').textContent=text;}
   function returnLink(){
-    const {returnUrl,returnLabel}=document.body.dataset;
+    const {url:returnUrl,label:returnLabel}=session?.return_link||{
+      url:document.body.dataset.returnUrl,label:document.body.dataset.returnLabel
+    };
     if(!returnUrl||!returnLabel)return null;
     try{
       const url=new URL(returnUrl,location.href);
@@ -254,13 +256,15 @@
   }
   function expire(){
     if(finished)return;
+    const link=returnLink();
     expired=true;session=null;stopWatching();$('updates').hidden=true;
+    $('return-link').replaceChildren();$('return-link').hidden=true;
     for(const [k,r] of Object.entries(records)){
       saveClosedComposer(k,r);recover(r);
       r.closed=true;r.unavailable=true;delete r.elsewhere;
     }
     rows=[];historyItems.clear();acceptedSnapshot='';selected=0;
-    const status=$('status'),link=returnLink();
+    const status=$('status');
     status.textContent='This review session is unavailable. Drafts are kept on this address.';
     if(link)status.append(' ',link);
     else if(reviewCommand&&['127.0.0.1','localhost',localHost,domainHost].includes(location.hostname)){
@@ -1393,6 +1397,10 @@
         for(const name of Object.keys(acceptedCounts))acceptedCounts[name]=0;
       }
       session=opened;
+      const returnSlot=$('return-link'),link=returnLink();
+      returnSlot.replaceChildren();
+      if(link)returnSlot.append(link);
+      returnSlot.hidden=!link;
       const next=await snapshot(),requestedBoard=Number(query.get('board')),focus=Number(query.get('item'));
       const focusBoard=focus?next.boards.find(b=>b.items.some(i=>i.id===focus)):null;
       const explicit=focusBoard?.role||requestedBoard;

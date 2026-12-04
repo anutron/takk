@@ -186,4 +186,38 @@ UPDATE boards SET kinds='["decision","action","fyi","todo"]' WHERE mode='onboard
 ALTER TABLE human_sessions ADD COLUMN ticket_origin TEXT;
 `, `
 ALTER TABLE principals ADD COLUMN display_name TEXT NOT NULL DEFAULT '';
+`, `
+ALTER TABLE boards ADD COLUMN external_key TEXT;
+ALTER TABLE boards ADD COLUMN parent_board_id INTEGER REFERENCES boards(id);
+ALTER TABLE boards ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE boards ADD COLUMN title TEXT;
+ALTER TABLE boards ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX boards_external_key ON boards(namespace,external_key) WHERE external_key IS NOT NULL;
+ALTER TABLE items ADD COLUMN import_fingerprint BLOB;
+ALTER TABLE human_sessions ADD COLUMN return_link TEXT;
+ALTER TABLE human_sessions ADD COLUMN session_origin TEXT;
+CREATE TABLE imported_receipts (
+	board_id INTEGER NOT NULL REFERENCES boards(id),
+	actor_id TEXT NOT NULL,
+	action_id TEXT NOT NULL,
+	recipient TEXT NOT NULL REFERENCES principals(id),
+	fingerprint BLOB,
+	payload TEXT NOT NULL,
+	PRIMARY KEY(board_id,actor_id,action_id)
+);
+`, `
+ALTER TABLE boards ADD COLUMN event_prune_version INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE board_sequences (
+	name TEXT PRIMARY KEY,
+	value INTEGER NOT NULL
+);
+INSERT INTO board_sequences(name,value) SELECT 'item',COALESCE(MAX(id),0) FROM items;
+INSERT INTO board_sequences(name,value) VALUES('event_prune',0);
+CREATE TABLE retired_item_ids (id INTEGER PRIMARY KEY);
+CREATE TRIGGER items_record_allocated_id AFTER INSERT ON items BEGIN
+	UPDATE board_sequences SET value=MAX(value,NEW.id) WHERE name='item';
+END;
+CREATE TRIGGER items_record_retired_id AFTER DELETE ON items BEGIN
+	INSERT INTO retired_item_ids(id) VALUES(OLD.id);
+END;
 `}

@@ -141,6 +141,9 @@ func (s *Service) postOnBoard(ctx context.Context, tx *sql.Tx, a access, b board
 			return Item{}, fmt.Errorf("%w: null field %s", ErrInvalid, key)
 		}
 	}
+	if err := checkPatch(a, k, input.Fields); err != nil {
+		return Item{}, err
+	}
 	if err := s.validateFields(ctx, tx, k, b.ID, fields); err != nil {
 		return Item{}, err
 	}
@@ -148,7 +151,12 @@ func (s *Service) postOnBoard(ctx context.Context, tx *sql.Tx, a access, b board
 	i := Item{BoardID: b.ID, Kind: k.Key, KindVersion: k.Version, Subject: input.Subject, Body: input.Body, Fields: fields,
 		State: k.Initial, Revision: 1, CreatedAt: now, UpdatedAt: now, Author: actor, UpdatedBy: actor, Assignee: assignee, AuthorPrincipal: a.ID, UpdatedByPrincipal: a.ID}
 	setAttention(&i, k)
-	err = tx.QueryRowContext(ctx, `INSERT INTO items(board_id,kind,kind_version,revision,payload) VALUES(?,?,?,?, '{}') RETURNING id`, b.ID, k.Key, k.Version, i.Revision).Scan(&i.ID)
+	err = tx.QueryRowContext(ctx, `INSERT INTO items(id,board_id,kind,kind_version,revision,payload)
+		SELECT value+1,?,?,?,?, '{}' FROM board_sequences WHERE name='item' AND value<9223372036854775807
+		RETURNING id`, b.ID, k.Key, k.Version, i.Revision).Scan(&i.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Item{}, fmt.Errorf("%w: item IDs exhausted", ErrConflict)
+	}
 	if err != nil {
 		return Item{}, err
 	}
@@ -178,11 +186,14 @@ func mergeFields(existing, patch map[string]json.RawMessage) map[string]json.Raw
 	return fields
 }
 
-func checkPatch(k Kind, patch map[string]json.RawMessage) error {
+func checkPatch(a access, k Kind, patch map[string]json.RawMessage) error {
 	for key := range patch {
 		known := false
 		for _, f := range k.Fields {
 			if f.Key == key {
+				if f.IntegrationOnly && !a.isIntegration() {
+					return fmt.Errorf("%w: field %s requires an integration writer", ErrForbidden, key)
+				}
 				known = true
 				break
 			}
@@ -250,7 +261,7 @@ func (s *Service) Update(ctx context.Context, cred Credential, id, expected int6
 		if err != nil {
 			return Item{}, err
 		}
-		if err := checkPatch(k, input.Fields); err != nil {
+		if err := checkPatch(a, k, input.Fields); err != nil {
 			return Item{}, err
 		}
 		fields := mergeFields(i.Fields, input.Fields)
@@ -313,6 +324,9 @@ func (s *Service) MigrateItem(ctx context.Context, cred Credential, id, expected
 		state, ok := k.state(i.State)
 		if !ok || state.Terminal != i.Terminal {
 			return Item{}, ErrInvalid
+		}
+		if err := checkPatch(a, k, patch); err != nil {
+			return Item{}, err
 		}
 		fields := mergeFields(i.Fields, patch)
 		if err := s.validateFields(ctx, tx, k, i.BoardID, fields); err != nil {
@@ -489,11 +503,7 @@ func countItems(ctx context.Context, tx *sql.Tx, boardID int64) (Counts, error) 
 		if err := rows.Scan(&key, &c.Open, &c.Deferred, &c.Closed, &c.Unread); err != nil {
 			return counts, err
 		}
-		counts.ByKind[key] = c
-		counts.Open += c.Open
-		counts.Deferred += c.Deferred
-		counts.Closed += c.Closed
-		counts.Unread += c.Unread
+		counts.addKind(key, c)
 	}
 	return counts, rows.Err()
 }

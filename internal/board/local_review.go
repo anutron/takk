@@ -59,7 +59,7 @@ func (s *Service) PrepareDemo(ctx context.Context, agent, human Credential) (Boa
 		}
 		b, err = scanBoard(tx.QueryRowContext(ctx, `INSERT INTO boards(namespace,mode,ownership_key,name,owner,kinds)
 			VALUES(?,?,?,'Demo board',?,'["decision","fyi","action","todo"]')
-			RETURNING id,name,mode,owner,ownership_key,kinds,event_head,event_floor`, s.settings().Namespace, demoMode, reviewer.ID, reviewer.ID))
+			RETURNING `+boardColumns, s.settings().Namespace, demoMode, reviewer.ID, reviewer.ID))
 		if err != nil {
 			return result{}, err
 		}
@@ -105,6 +105,7 @@ func (s *Service) ResetDemo(ctx context.Context, human Credential) (bool, error)
 			`DELETE FROM notice_recipients WHERE notice_id IN (SELECT id FROM notices WHERE board_id=?)`,
 			`DELETE FROM notices WHERE board_id=?`,
 			`DELETE FROM receipts WHERE board_id=?`,
+			`DELETE FROM imported_receipts WHERE board_id=?`,
 			`DELETE FROM events WHERE board_id=?`,
 			`DELETE FROM items WHERE board_id=?`,
 			`DELETE FROM members WHERE board_id=?`,

@@ -23,15 +23,17 @@ const (
 	FieldEnum      FieldType = "enum"
 	FieldReference FieldType = "reference"
 	FieldOptions   FieldType = "options"
+	FieldJSON      FieldType = "json"
 )
 
 type Field struct {
-	Key      string    `json:"key"`
-	Label    string    `json:"label,omitempty"`
-	Type     FieldType `json:"type"`
-	Required bool      `json:"required,omitempty"`
-	MaxBytes int       `json:"max_bytes,omitempty"`
-	Values   []string  `json:"values,omitempty"`
+	Key             string    `json:"key"`
+	Label           string    `json:"label,omitempty"`
+	Type            FieldType `json:"type"`
+	Required        bool      `json:"required,omitempty"`
+	MaxBytes        int       `json:"max_bytes,omitempty"`
+	Values          []string  `json:"values,omitempty"`
+	IntegrationOnly bool      `json:"integration_only,omitempty"`
 }
 
 type State struct {
@@ -147,11 +149,11 @@ func (k Kind) validate() error {
 	fields := map[string]FieldType{}
 	for _, field := range k.Fields {
 		if !kindPart.MatchString(field.Key) || fields[field.Key] != "" || !validText(field.Label, 128, false) ||
-			field.MaxBytes < 0 || field.MaxBytes > 16384 || field.Type != FieldText && field.MaxBytes != 0 || field.Type != FieldEnum && len(field.Values) != 0 {
+			field.MaxBytes < 0 || field.MaxBytes > 65536 || field.Type != FieldText && field.Type != FieldJSON && field.MaxBytes != 0 || field.Type != FieldEnum && len(field.Values) != 0 {
 			return invalid("field definition")
 		}
 		switch field.Type {
-		case FieldText, FieldBoolean, FieldTime, FieldReference, FieldOptions:
+		case FieldText, FieldBoolean, FieldTime, FieldReference, FieldOptions, FieldJSON:
 		case FieldEnum:
 			if len(field.Values) == 0 || len(field.Values) > 32 {
 				return invalid("enum values")
@@ -424,7 +426,7 @@ func (s *Service) validateFields(ctx context.Context, tx *sql.Tx, kind Kind, boa
 			return fmt.Errorf("%w: unknown field %s", ErrInvalid, key)
 		}
 	}
-	if size > 65536 {
+	if size > 2*65536 {
 		return ErrInvalid
 	}
 	if kind.Key == "action" || kind.Key == "todo" {
@@ -443,6 +445,8 @@ func (s *Service) validField(ctx context.Context, tx *sql.Tx, boardID int64, fie
 		return false, nil
 	}
 	switch field.Type {
+	case FieldJSON:
+		return field.MaxBytes == 0 || len(trimmed) <= field.MaxBytes, nil
 	case FieldText, FieldEnum, FieldTime:
 		var value string
 		if err := json.Unmarshal(raw, &value); err != nil {

@@ -106,7 +106,11 @@ func TestEmbeddedBoardWorkflow(t *testing.T) {
 	if err != nil || len(notices.Notices) != 1 || len(notices.Notices[0].Feedback) != 1 || notices.Notices[0].Feedback[0].ActionID != "answer-1" {
 		t.Fatalf("inbox = %+v, %v", notices, err)
 	}
-	_, err = admin.Inbox(ctx, client.InboxQuery{})
+	all, err := admin.Inbox(ctx, client.InboxQuery{})
+	if err != nil || len(all.Notices) != 1 || all.Notices[0].BoardID != b.ID || all.Notices[0].Feedback[0].Actor != "Aaron" {
+		t.Fatalf("cross-board inbox = %+v, %v", all, err)
+	}
+	_, err = admin.Events(ctx, client.EventsQuery{Cursor: "invalid"})
 	var apiErr *client.Error
 	if !errors.As(err, &apiErr) || apiErr.Code != "invalid" || apiErr.Message == "" {
 		t.Fatalf("expected typed API error, got %v", err)
