@@ -1,0 +1,127 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/anutron/takk/internal/brand"
+)
+
+const pluginDir = "../../plugin"
+
+// Branded values in the plugin are derived by hand. This fails on a rename
+// until the README's rename checklist is done.
+func TestPluginNamesFollowBrand(t *testing.T) {
+	var manifest struct{ Name string }
+	raw, err := os.ReadFile(filepath.Join(pluginDir, ".claude-plugin/plugin.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal(raw, &manifest); err != nil || manifest.Name != brand.Name {
+		t.Fatalf("plugin name %q, want %q (%v)", manifest.Name, brand.Name, err)
+	}
+	raw, err = os.ReadFile(filepath.Join(pluginDir, ".mcp.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mcp struct {
+		Servers map[string]struct {
+			Command string
+			Args    []string
+		} `json:"mcpServers"`
+	}
+	if err := json.Unmarshal(raw, &mcp); err != nil {
+		t.Fatal(err)
+	}
+	server, ok := mcp.Servers[brand.Name]
+	if !ok || len(mcp.Servers) != 1 || server.Command != brand.Name || len(server.Args) != 1 || server.Args[0] != "mcp" {
+		t.Fatalf("MCP config does not launch %q mcp: %+v", brand.Name, mcp.Servers)
+	}
+	connect, err := os.ReadFile(filepath.Join(pluginDir, "hooks/connect.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := brand.EnvPrefix()
+	for _, name := range []string{"TOKEN", "TOKEN_FILE", "PORT", "DATA_DIR"} {
+		if !bytes.Contains(connect, []byte("'"+prefix+name+"'")) {
+			t.Errorf("connect.ts does not read %s%s", prefix, name)
+		}
+	}
+}
+
+// Skills and the mod's agent-facing text stay brand-free.
+func TestPluginSkillsAreBrandFree(t *testing.T) {
+	for _, path := range []string{"skills/board-usage/SKILL.md", "skills/board-turn-check/SKILL.md", "hooks/wake.ts"} {
+		raw, err := os.ReadFile(filepath.Join(pluginDir, path))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(strings.ToLower(string(raw)), brand.Name) {
+			t.Errorf("%s mentions the product name", path)
+		}
+	}
+}
+
+// The mod polls over REST with an init credential. This runs the same calls
+// against the real handlers in a temp data directory.
+func TestInitCredentialDrivesTheModsPolling(t *testing.T) {
+	ctx := context.Background()
+	s, cfg := newInitService(t)
+	if err := initCommand(ctx, cfg, s, "/work/demo", nil, io.Discard, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	for _, mount := range mounts {
+		if err := mount(mux, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server := httptest.NewServer(mux)
+	defer server.Close()
+	secret, err := resolveToken(cfg, func(string) string { return "" }, "/work/demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(method, path, body string) map[string]any {
+		t.Helper()
+		req, _ := http.NewRequest(method, server.URL+"/api/v1"+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+secret)
+		req.Header.Set("Content-Type", "application/json")
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var out map[string]any
+		_ = json.NewDecoder(res.Body).Decode(&out)
+		if res.StatusCode/100 != 2 {
+			t.Fatalf("%s %s: %d %v", method, path, res.StatusCode, out)
+		}
+		return out
+	}
+	resolved := call("POST", "/boards/resolve", "{}")
+	id := int64(resolved["id"].(float64))
+	idPath := "/boards/" + strings.TrimSpace(string(mustJSON(id)))
+	call("POST", idPath+"/items", `{"kind":"fyi","subject":"hello","body":"world"}`)
+	counts := call("GET", idPath+"/items?limit=1", "")["counts"].(map[string]any)
+	if counts["open"].(float64) != 1 {
+		t.Fatalf("counts: %v", counts)
+	}
+	inbox := call("GET", "/inbox?board_id="+strings.TrimSpace(string(mustJSON(id)))+"&limit=100", "")
+	if notices, ok := inbox["notices"].([]any); !ok || len(notices) != 0 {
+		t.Fatalf("inbox: %v", inbox)
+	}
+}
+
+func mustJSON(v any) []byte {
+	b, _ := json.Marshal(v)
+	return b
+}

@@ -1,0 +1,44 @@
+---
+name: board-usage
+description: Use when you need a human's decision, want to surface information, hand the human an action, or track future work. Explains which kind of board item to post, how to word a decision, and how to read, act on and acknowledge the answers.
+---
+
+# Board usage
+
+The board is where you leave things for a human and get their answers back. Post to it instead of stopping to ask in chat when the human may not be watching, or when the answer should outlive this session.
+
+## Choose a kind
+
+Call `board_kinds` first. It lists the kinds enabled on this board, with the purpose of each. The defaults:
+
+- **decision**: a choice only the human can make, and your work depends on it. Post it, then keep going on whatever the choice does not block.
+- **fyi**: information the human should see but need not act on. A finding, a risk, a completed milestone.
+- **action**: a concrete step only the human can take, such as granting access, running a command on their machine or approving a purchase.
+- **todo**: future work you are tracking, with its trigger or readiness.
+
+If `board_kinds` shows a custom kind, read its purpose and use it only for that.
+
+## Word a decision
+
+- Subject: the question, in one line, ending in a question mark.
+- Body: the situation first, in plain words. State what you observed and what is blocked. Skip implementation detail the human does not need.
+- Give 2 to 4 options. Each needs a short label and what happens if it is chosen, including the main downside.
+- Name one recommended option and give the one-line reason. Do not hedge.
+- Use the option fields the kind defines (`board_kinds` shows them) so the human can choose with one click.
+
+One decision per item. Several unrelated questions are several items.
+
+## Post, update, check
+
+- `board_post` creates an item. Use `board_list` to see what is already open before posting, so you do not ask twice.
+- `board_update` edits one of your items. Pass the `expected_revision` you last saw. If it conflicts, re-read with `board_list` and try again.
+- Never use `board_resolve` to answer your own decision. Resolving is how the human's answer is recorded.
+
+## Read answers, act, acknowledge
+
+1. Call `board_answers` with the board id. Add `wait_seconds` (at most 30) only when you have nothing else to do.
+2. Each pending notice names the items answered. Read the full feedback with `board_receipt`. A comment can leave the item open, and annotations on option text matter.
+3. Do what the answer says.
+4. Call `board_acknowledge` with the notice ids you handled. Do this after you act, not before. Acknowledge only what you handled. Anything unacknowledged stays in your inbox, so it is never lost.
+
+A notice appearing again after a restart is normal and means it was not acknowledged.

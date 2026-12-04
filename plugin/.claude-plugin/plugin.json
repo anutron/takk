@@ -1,0 +1,6 @@
+{
+  "name": "takk",
+  "version": "0.1.0",
+  "description": "Post decisions and updates to a board, see answered items in the session, and get woken when a human answers.",
+  "types": "./types/index.d.ts"
+}

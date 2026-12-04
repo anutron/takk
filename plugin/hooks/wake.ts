@@ -1,0 +1,110 @@
+// Pure board polling and wake logic. It never touches `$`, so it is testable
+// without the engine and cannot be tricked into awaiting delivery in a hook.
+
+/** The fixed hint submitted on a wake. It carries no human-authored text. */
+export const WAKE_HINT =
+  'New answers are waiting on the board. Call board_answers to read them, act on them, then acknowledge each handled notice with board_acknowledge.'
+
+export const POLL_MS = 5_000
+export const MAX_BACKOFF_MS = 60_000
+export const MAX_WOKEN = 200
+
+export type Notice = { id: number }
+export type Counts = { open: number }
+export type Poll = { counts: Counts; notices: Notice[] }
+
+export interface WakeEnv {
+  /** Fetch the board counts and pending notices; throws when unreachable. */
+  poll(): Promise<Poll>
+  /** Idle, empty composer, no dialog or running turn. */
+  isIdle(): Promise<boolean>
+  /** Submit the hint. False means the engine refused it. */
+  submit(text: string): Promise<boolean>
+  /** True while this load still owns the wake (no later load has started). */
+  isCurrent(): Promise<boolean>
+  now(): number
+  /** Persist the status for the band. */
+  publish(status: { open: number; answered: number; isOffline: boolean }): Promise<void>
+  /** Read and write the notice IDs already woken for. */
+  loadWoken(): Promise<number[]>
+  saveWoken(ids: number[]): Promise<void>
+}
+
+export function backoffMs(failures: number): number {
+  if (failures <= 0) return 0
+  return Math.min(MAX_BACKOFF_MS, POLL_MS * 2 ** (failures - 1))
+}
+
+/**
+ * One load of the mod owns one Waker. `fence` ends it on reload, so a callback
+ * that returns later cannot submit a hint.
+ */
+export class Waker {
+  private running = false
+  private failures = 0
+  private notBefore = 0
+  private fenced = false
+  private last = { open: 0, answered: 0 }
+
+  constructor(private readonly env: WakeEnv) {}
+
+  fence(): void {
+    this.fenced = true
+  }
+
+  /** Single flight: a poll in progress absorbs overlapping ticks. */
+  async tick(): Promise<void> {
+    if (this.running || this.fenced || this.env.now() < this.notBefore) return
+    this.running = true
+    try {
+      await this.once()
+    } finally {
+      this.running = false
+    }
+  }
+
+  private async once(): Promise<void> {
+    let polled: Poll
+    try {
+      polled = await this.env.poll()
+    } catch {
+      this.failures += 1
+      this.notBefore = this.env.now() + backoffMs(this.failures)
+      if (!this.fenced) await this.env.publish({ ...this.last, isOffline: true })
+      return
+    }
+    this.failures = 0
+    this.notBefore = 0
+    if (this.fenced) return
+    this.last = { open: polled.counts.open, answered: polled.notices.length }
+    await this.env.publish({ ...this.last, isOffline: false })
+
+    const woken = await this.env.loadWoken()
+    if (this.fenced) return
+    const fresh = polled.notices.filter(n => !woken.includes(n.id))
+    if (fresh.length === 0) return
+    if (!(await this.env.isIdle()) || this.fenced) return
+    if (!(await this.env.isCurrent())) {
+      this.fenced = true
+      return
+    }
+    // Record the attempt before submitting: an uncertain outcome is never
+    // retried, and the notice stays in the inbox for the next pull.
+    const next = [...woken, ...fresh.map(n => n.id)].slice(-MAX_WOKEN)
+    await this.env.saveWoken(next)
+    if (this.fenced) return
+    try {
+      // A refusal means nothing entered, so the notice may wake again later.
+      if (!(await this.env.submit(WAKE_HINT))) await this.env.saveWoken(woken)
+    } catch {
+      // Unknown result: do not resubmit.
+    }
+  }
+}
+
+/** Mirrors the project-name rule of the init command. */
+export function projectName(dir: string): string {
+  const base = dir.replace(/\/+$/, '').split('/').pop() ?? ''
+  const name = base.replace(/[^A-Za-z0-9_-]+/g, '-').replace(/^[-_]+|[-_]+$/g, '')
+  return name.slice(0, 100)
+}
