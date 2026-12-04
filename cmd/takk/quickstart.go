@@ -13,7 +13,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 
@@ -21,6 +20,7 @@ import (
 	"github.com/argus-foundry/takk/internal/board"
 	"github.com/argus-foundry/takk/internal/brand"
 	"github.com/argus-foundry/takk/internal/config"
+	"github.com/argus-foundry/takk/internal/reviewlaunch"
 	"github.com/mattn/go-isatty"
 	"golang.org/x/sys/unix"
 )
@@ -151,7 +151,7 @@ func quickstartCommand(ctx context.Context, args []string, in *os.File, out, err
 	if err != nil {
 		return err
 	}
-	if !*noBrowser && openReview(ctx, link) {
+	if !*noBrowser && reviewlaunch.Open(ctx, link) {
 		fmt.Fprintln(out, "Opened Decide in your browser.")
 	} else {
 		fmt.Fprintf(out, "Review link: %s\n", link)
@@ -342,25 +342,6 @@ func ensureLocalConfig(cfg config.Config) (string, error) {
 	defer root.Close()
 	err = writePrivateFile(root, filepath.Base(path), ".config-"+strconv.Itoa(os.Getpid()), encoded.String())
 	return path, err
-}
-
-func openReview(ctx context.Context, link string) bool {
-	var program string
-	switch runtime.GOOS {
-	case "darwin":
-		if os.Getenv("SSH_CONNECTION") != "" {
-			return false
-		}
-		program = "open"
-	case "linux":
-		if os.Getenv("DISPLAY") == "" && os.Getenv("WAYLAND_DISPLAY") == "" {
-			return false
-		}
-		program = "xdg-open"
-	default:
-		return false
-	}
-	return exec.CommandContext(ctx, program, link).Run() == nil
 }
 
 func shellQuote(value string) string {

@@ -7,6 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
@@ -48,6 +51,101 @@ func requireChromium(t *testing.T) {
 	if os.Getenv(prefix+"E2E_BROWSER") != "1" {
 		t.Skipf("set %sE2E_BROWSER=1 with Playwright and Chromium available", prefix)
 	}
+}
+
+func TestDecideIntegrationInChromium(t *testing.T) {
+	requireChromium(t)
+	proxy := httptest.NewUnstartedServer(nil)
+	t.Cleanup(proxy.Close)
+	_, port, err := net.SplitHostPort(proxy.Listener.Addr().String())
+	check(t, err)
+	origin := "https://review.example.test:" + port
+	f, _ := setup(t, origin)
+	target, err := url.Parse(f.origin)
+	check(t, err)
+	proxy.Config.Handler = &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) {
+		r.SetURL(target)
+		r.SetXForwarded()
+		r.Out.Header.Del("Authorization")
+	}}
+	proxy.StartTLS()
+	create := func(name string, parent int64, order int, externalKey string) board.Board {
+		b := decode[board.Board](t, f.rest(t, f.client, "POST", "/api/v1/boards", f.admin, "", 201, args{
+			"name": name, "external_key": externalKey,
+		}))
+		path := fmt.Sprintf("/api/v1/boards/%d", b.ID)
+		f.rest(t, f.client, "PATCH", path, f.admin, "", 200, args{"title": name + " title", "parent_board_id": parent, "sort_order": order})
+		f.rest(t, f.client, "PATCH", path+"/settings", f.admin, "", 200, args{"kinds": []string{"decision", "action", "todo", "fyi", "argus/task"}})
+		f.rest(t, f.client, "PUT", path+"/members/reviewer", f.admin, "", 204, args{"allowed": true})
+		return b
+	}
+	kind := board.Kind{
+		Key: "argus/task", Label: "Task", Purpose: "Track integrated work.", Initial: "open",
+		Fields: []board.Field{
+			{Key: "state", Type: board.FieldText, IntegrationOnly: true},
+			{Key: "blocker", Type: board.FieldJSON, IntegrationOnly: true},
+			{Key: "evidence", Type: board.FieldJSON, IntegrationOnly: true},
+			{Key: "pr_url", Type: board.FieldText, IntegrationOnly: true},
+			{Key: "evidence_summary", Type: board.FieldText, IntegrationOnly: true},
+			{Key: "ready_to_release", Type: board.FieldBoolean, IntegrationOnly: true},
+		},
+		States: []board.State{{Key: "open"}, {Key: "done", Terminal: true}, {Key: "dropped", Terminal: true}},
+		Transitions: []board.Transition{
+			{Key: "done", From: "open", To: "done", Roles: []board.Role{board.Human, board.Integration}, Feedback: board.FeedbackTransition},
+			{Key: "dropped", From: "open", To: "dropped", Roles: []board.Role{board.Human, board.Integration}, Feedback: board.FeedbackTransition},
+		},
+	}
+	f.rest(t, f.client, "POST", "/api/v1/kinds", f.admin, "", 201, kind)
+	parent := create("Parent", 0, 10, "")
+	child := create("Child", parent.ID, 0, "")
+	next := create("Sibling", 0, 20, "")
+	hidden := create("Hidden", parent.ID, 5, "")
+	solo := create("Solo", 0, -10, "argus:task:12")
+	post := func(owner board.Board, input args) board.Item {
+		return decode[board.Item](t, f.rest(t, f.client, "POST", fmt.Sprintf("/api/v1/boards/%d/items", owner.ID), f.admin, "", 201, input))
+	}
+	post(child, decision("Choose a rollout"))
+	action := post(child, args{"kind": "action", "subject": "Monitor rollout", "fields": args{
+		"blocking": false, "trigger": "Pilot deployed", "trigger_pending": true,
+	}})
+	for i := 0; i < 12; i++ {
+		subject := fmt.Sprintf("Sibling item %02d", i)
+		post(next, args{"kind": "decision", "subject": subject})
+		post(next, args{"kind": "fyi", "subject": subject})
+		post(next, args{"kind": "action", "subject": subject, "fields": args{"blocking": false}})
+		post(next, args{"kind": "todo", "subject": subject})
+		post(next, args{"kind": "argus/task", "subject": subject, "fields": args{"state": "pending"}})
+	}
+	post(hidden, args{"kind": "fyi", "subject": "Hidden update"})
+	post(solo, args{"kind": "fyi", "subject": "Solo update"})
+	active := post(child, args{"kind": "argus/task", "subject": "Await review", "fields": args{
+		"state": "blocked", "blocker": args{"kind": "external", "detail": "Waiting on review"},
+		"pr_url": "https://example.test/pull/2", "evidence": args{"pr_available": true, "pr_state": "open", "ci_state": "passing"},
+		"evidence_summary": "Two checks passed",
+	}})
+	post(child, args{"kind": "argus/task", "subject": "Ship the update", "fields": args{"state": "in_progress", "ready_to_release": true}})
+	closed := post(child, args{"kind": "argus/task", "subject": "Previous launch"})
+	resolved := decode[struct{ Results []board.ResponseResult }](t, f.rest(t, f.client, "POST", fmt.Sprintf("/api/v1/boards/%d/responses", child.ID), f.human, "", 200, args{
+		"actions": []args{{"item_id": closed.ID, "action": "dropped", "action_id": "close-fixture-task", "expected_revision": closed.Revision, "note": "Superseded by the pilot"}},
+	}))
+	if len(resolved.Results) != 1 || resolved.Results[0].Receipt == nil {
+		t.Fatalf("could not close fixture task: %+v", resolved.Results)
+	}
+	launch := func(item int64) string {
+		body := f.rest(t, f.client, "POST", "/api/v1/human-tickets", f.human, "", 201, args{
+			"board_ids":   []int64{parent.ID, child.ID, next.ID, hidden.ID, solo.ID},
+			"return_link": args{"url": "/app", "label": "Return to host"},
+		})
+		ticket := decode[struct{ Ticket string }](t, body).Ticket
+		fragment := url.Values{"ticket": {ticket}, "board": {fmt.Sprint(child.ID)}, "item": {fmt.Sprint(item)}}
+		return origin + "/decide#" + fragment.Encode()
+	}
+	openLaunch, finishedLaunch := launch(active.ID), launch(closed.ID)
+	f.rest(t, f.client, "PATCH", fmt.Sprintf("/api/v1/boards/%d", hidden.ID), f.admin, "", 200, args{"hidden": true})
+	runBrowser(t, f, "decide-integration.cjs", args{
+		"origin": origin, "openLaunch": openLaunch, "finishedLaunch": finishedLaunch, "upstream": f.origin, "admin": f.admin,
+		"parent": parent, "child": child, "sibling": next, "solo": solo, "active": active, "closed": closed, "action": action,
+	})
 }
 
 func runBrowser(t *testing.T, f *fixture, file string, fixture args) {

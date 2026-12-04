@@ -1,19 +1,22 @@
 globalThis.BoardDecisions = (() => {
   function noteError(item,draft) {
-    if(typeof draft?.note!=='string'||new TextEncoder().encode(draft.note).length>4096)return 'Required note missing or too long. Edit this response.';
+    if(typeof draft?.note!=='string')return 'Enter a note before submitting.';
+    if(new TextEncoder().encode(draft.note).length>4096)return 'Shorten this note to 4 KiB or less.';
     const transition=item.transitions?.find(t=>t.key===(item.kind==='decision'&&draft.choice?'answer':draft.action));
     if(item.setup&&['named','choose'].includes(draft.choice)&&!draft.note.trim())return 'Enter the preference details before submitting.';
-    const required=draft.choice==='other'||transition?.require_feedback||transition?.feedback==='comment';
-    if(required&&!draft.note.trim()&&(draft.choice==='other'||!(draft.annotations||[]).length))return 'Required note missing or too long. Edit this response.';
+    const options=item.fields?.[transition?.options_field]||item.structured;
+    const needsNote=draft.choice==='other'||!!(draft.choice&&options?.require_alternate_note&&draft.choice!==options.recommended);
+    if(!draft.note.trim()&&(needsNote||(transition?.require_feedback||transition?.feedback==='comment')&&!(draft.annotations||[]).length)){
+      return 'Add a note to send this response (up to 4 KiB).';
+    }
     return '';
   }
   function valid(item,draft) {
-    if (!draft || typeof draft.note!=='string' || new TextEncoder().encode(draft.note).length>4096) return false;
+    if (!draft || noteError(item,draft)) return false;
     const a=draft.annotations||[];if(!Array.isArray(a))return false;
     if(draft.stale||a.length>20||a.some(v=>!v||!['COMMENT','DELETION'].includes(v.type)||typeof v.comment!=='string'||new TextEncoder().encode(v.comment).length>4096||(v.type==='COMMENT'&&!v.comment.trim())))return false;
     const transition=item.transitions?.find(t=>t.key===(item.kind==='decision'&&draft.choice?'answer':draft.action));
     if(!transition)return false;
-    if(item.setup&&['named','choose'].includes(draft.choice)&&!draft.note.trim())return false;
     if(!['decision','fyi','action','todo'].includes(item.kind)){
       if(transition.feedback==='answer'){
         const options=item.fields?.[transition.options_field]?.options;
@@ -84,7 +87,7 @@ globalThis.BoardDecisions = (() => {
     for(const record of records){const key=record.role;let group=groups.get(key);if(!group){group=[];groups.set(key,group);}group.push(record);}
     return [...groups.values()].flatMap(group=>{const out=[];for(let n=0;n<group.length;n+=16)out.push({role:group[0].role,records:group.slice(n,n+16)});return out;});
   }
-  const TABS=['decision','fyi','action','todo','other'];
+  const TABS=['decision','fyi','action','todo','task','other'];
   const isCompletion=kind=>kind==='action'||kind==='todo';
   // Bands: 0 blocking actions, 1 decisions/FYIs/ready non-blocking actions, 2 pending items and todos. Ascending id inside a band.
   function band(item){if(item.kind==='todo'||item.trigger_pending)return 2;return item.kind==='action'&&item.blocking?0:1;}

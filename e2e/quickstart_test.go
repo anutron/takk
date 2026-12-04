@@ -38,7 +38,7 @@ func TestQuickstart(t *testing.T) {
 		check(t, err)
 		check(t, os.Symlink(target, filepath.Join(checkout, name)))
 	}
-	for _, name := range []string{"cmd", "internal", "docs", "plugin"} {
+	for _, name := range []string{"client", "cmd", "docs", "embed", "internal", "plugin"} {
 		check(t, os.CopyFS(filepath.Join(checkout, name), os.DirFS(filepath.Join(source, name))))
 	}
 	home, data, fakeBin := filepath.Join(root, "home"), filepath.Join(root, "data"), filepath.Join(root, "bin")

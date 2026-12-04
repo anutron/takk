@@ -35,12 +35,19 @@ globalThis.DecideAPI = (() => {
     };
   }
 
-  async function readBoard(api, board) {
+  const taskKind = 'argus/task';
+
+  async function readBoard(api, board, { history = false, kind = '' } = {}) {
     for (let attempt = 0; attempt < 3; attempt++) {
       let after = 0, cursor, counts, changed = false;
       const raw = [], definitions = new Map();
       do {
-        const page = await api('/boards/' + board.id + '/items?include_closed=true&include_deferred=true&include_definitions=true&limit=100&after_id=' + after);
+        const query = new URLSearchParams({
+          include_deferred: 'true', include_definitions: 'true', limit: '100', after_id: after,
+        });
+        if (history) query.set('include_closed', 'true');
+        if (kind) query.set('kind', kind);
+        const page = await api('/boards/' + board.id + '/items?' + query);
         if (cursor && cursor !== page.cursor) { changed = true; break; }
         cursor = page.cursor;
         counts = page.counts;
@@ -56,6 +63,31 @@ globalThis.DecideAPI = (() => {
     throw Error('Board changed while loading. Try again.');
   }
 
+  function railOrder(rows) {
+    const solo = rows.filter(row => row.task_owner);
+    const teams = rows.filter(row => !row.task_owner);
+    const byID = new Map(teams.map(row => [row.board_id, row]));
+    const children = new Map();
+    for (const row of teams) {
+      const parent = byID.has(row.parent_board_id) ? row.parent_board_id : 0;
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent).push(row);
+    }
+    for (const siblings of children.values()) {
+      siblings.sort((a, b) => a.sort_order - b.sort_order || a.board_id - b.board_id);
+    }
+    const ordered = [];
+    const pending = [...(children.get(0) || [])].reverse();
+    while (pending.length) {
+      const row = pending.pop();
+      ordered.push(row);
+      const nested = children.get(row.board_id) || [];
+      for (let index = nested.length - 1; index >= 0; index--) pending.push(nested[index]);
+    }
+    solo.sort((a, b) => a.name.localeCompare(b.name) || a.board_id - b.board_id);
+    return ordered.concat(solo);
+  }
+
   async function snapshot(api) {
     const roster = [];
     let after = 0;
@@ -64,9 +96,6 @@ globalThis.DecideAPI = (() => {
       roster.push(...(page.boards || []).filter(board => !board.hidden));
       after = page.next_id;
     } while (after);
-    if (roster.some(board => Number.isFinite(board.sort_order))) {
-      roster.sort((a, b) => (a.sort_order ?? Infinity) - (b.sort_order ?? Infinity) || a.id - b.id);
-    }
     const boards = await Promise.all(roster.map(async board => {
       try { return await readBoard(api, board); }
       catch (error) {
@@ -83,18 +112,22 @@ globalThis.DecideAPI = (() => {
         const tab = category(kind);
         open[tab] = (open[tab] || 0) + count.open;
       }
-      const { name, title, parent_board_id, mode } = roster[index];
-      rows.push({ board_id: role, name: title || name, parent_board_id, mode, open, deferred: counts.deferred, closed: counts.closed });
+      const { name, title, parent_board_id, sort_order, mode, external_key } = roster[index];
+      const tasks = counts.by_kind?.[taskKind];
+      const task_owner = /^argus:task:[1-9]\d*$/.test(external_key || '');
+      rows.push({ board_id: role, name: title || name, parent_board_id: task_owner ? 0 : parent_board_id, sort_order, mode, task_owner, open,
+        tasks: (tasks?.open || 0) + (tasks?.deferred || 0), deferred: counts.deferred - (tasks?.deferred || 0),
+        closed: counts.closed - (tasks?.closed || 0) });
       cursors.set(role, cursor);
     }
     return {
-      rows, cursors,
+      rows: railOrder(rows), cursors,
       boards: boards.map(({ role, items }) => ({ role, items })),
       unavailable: boards.filter(board => board.unavailable).map(board => board.role),
     };
   }
 
-  const category = kind => globalThis.BoardDecisions.TABS.slice(0, 4).includes(kind) ? kind : 'other';
+  const category = kind => kind === taskKind ? 'task' : globalThis.BoardDecisions.TABS.slice(0, 4).includes(kind) ? kind : 'other';
   const actionID = () => Array.from(crypto.getRandomValues(new Uint8Array(16)), b => b.toString(16).padStart(2, '0')).join('');
   const closes = (item, action) => {
     const transition = item.transitions?.find(t => t.key === action);
@@ -102,6 +135,10 @@ globalThis.DecideAPI = (() => {
   };
   const accepted = (sent, result) => result?.receipt?.action_id === sent.action_id &&
     result.item_id === sent.item_id && result.action_id === sent.action_id;
+  // A closing action without written feedback has nothing left to deliver.
+  const alreadyClosed = (item, sent, result) => closes(item, sent.action) && !sent.note && !sent.annotations?.length &&
+    result?.outcome === 'closed' && result.item?.terminal && result.item.id === sent.item_id &&
+    result.item_id === sent.item_id && result.action_id === sent.action_id;
 
-  return { request, item, snapshot, category, actionID, closes, accepted };
+  return { request, item, readBoard, snapshot, category, taskKind, actionID, closes, accepted, alreadyClosed };
 })();
