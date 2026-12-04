@@ -39,7 +39,7 @@ type fixture struct {
 	boardPath               string
 }
 
-func setup(t *testing.T) (*fixture, func()) {
+func setup(t *testing.T, trustedOrigin ...string) (*fixture, func()) {
 	t.Helper()
 	root := t.TempDir()
 	binary := filepath.Join(root, brand.Name)
@@ -67,6 +67,13 @@ func setup(t *testing.T) (*fixture, func()) {
 	f.agent = strings.TrimSpace(string(raw))
 	f.human = f.cli(t, "", "token", "create", "-role", "human", "reviewer")
 	f.admin = f.cli(t, "", "token", "create", "-role", "administrator", "test-admin")
+	if len(trustedOrigin) > 0 {
+		file, err := os.OpenFile(filepath.Join(data, "config.toml"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0600)
+		check(t, err)
+		_, err = fmt.Fprintf(file, "trusted_origins = [%q]\ntrust_forwarded_headers = true\n", trustedOrigin[0])
+		check(t, err)
+		check(t, file.Close())
+	}
 	stop := f.start(t)
 	res := f.rest(t, f.client, "POST", "/api/v1/boards/resolve", f.agent, "", 200, args{})
 	f.boardID = decode[board.Board](t, res).ID
