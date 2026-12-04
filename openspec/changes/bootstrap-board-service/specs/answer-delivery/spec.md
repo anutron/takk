@@ -18,6 +18,8 @@ The service SHALL persist eligible response changes, receipts, events and inbox 
 
 The service SHALL offer bounded event polling and at-least-once replay using opaque ordered cursors and stable event IDs. A retention gap SHALL explicitly request a resnapshot. Recipient inbox notices SHALL survive restarts and feed retention until explicitly acknowledged. Acknowledgment SHALL affect only the authorized consumer or explicitly handled entries.
 
+`board_answers` SHALL return board events and their cursor, continuation and resnapshot flags together with the caller's pending notices. The cursor SHALL advance only event replay. `board_acknowledge` SHALL clear explicitly handled notice IDs, and `board_receipt` SHALL recover full authorized feedback by its receipt reference. A poll SHALL return immediately by default. An optional integer wait from zero to 30 seconds SHALL return when events, pending notices or a retention gap are available, or when the deadline expires. Requests outside the supported wait range SHALL be rejected.
+
 #### Scenario: An offline agent resumes after retention expires
 
 - **WHEN** Its event cursor predates retained events and it has an unacknowledged answer
@@ -27,6 +29,16 @@ The service SHALL offer bounded event polling and at-least-once replay using opa
 
 - **WHEN** An agent acknowledges one of two pending notices
 - **THEN** That notice is cleared for the agent and the other remains pending
+
+#### Scenario: An agent waits at the event head
+
+- **WHEN** It polls with the current cursor and a positive wait and a human response arrives
+- **THEN** The poll returns the new feedback and leaves it pending until acknowledged
+
+#### Scenario: An idle poll expires
+
+- **WHEN** No new event or pending notice becomes available during the requested wait
+- **THEN** The poll returns empty lists and the current cursor
 
 ### Requirement: Claude Code idle wake
 

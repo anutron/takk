@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -34,26 +33,29 @@ func main() {
 		}
 	}
 
-	if args[0] == "serve" || args[0] == "token" {
+	if args[0] == "serve" || args[0] == "token" || args[0] == "mcp" {
 		if err := run(args); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
 	}
-	fmt.Fprintf(os.Stderr, "usage: %s [serve | token | --help | --version]\n", brand.Name)
+	fmt.Fprintf(os.Stderr, "usage: %s [serve | token | mcp | --help | --version]\n", brand.Name)
 	os.Exit(2)
 }
 
 func run(args []string) error {
-	if args[0] == "serve" && len(args) != 1 {
-		return errors.New("serve takes no arguments")
+	if (args[0] == "serve" || args[0] == "mcp") && len(args) != 1 {
+		return fmt.Errorf("%s takes no arguments", args[0])
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	cfg, err := config.Load()
 	if err != nil {
 		return err
+	}
+	if args[0] == "mcp" {
+		return runMCP(ctx, cfg)
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0700); err != nil {
 		return err
@@ -74,9 +76,10 @@ func run(args []string) error {
 }
 
 func printHelp() {
-	fmt.Printf("Usage: %s [serve | token | --help | --version]\n\n", brand.Name)
+	fmt.Printf("Usage: %s [serve | token | mcp | --help | --version]\n\n", brand.Name)
 	fmt.Println("  serve     Run the board service")
 	fmt.Println("  token     Manage local credentials with create, list or revoke")
+	fmt.Println("  mcp       Proxy MCP over stdio to the running board service")
 	fmt.Println("  --help     Show usage")
 	fmt.Println("  --version  Print the version")
 }
