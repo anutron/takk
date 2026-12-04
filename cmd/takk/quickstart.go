@@ -112,7 +112,7 @@ func quickstartCommand(ctx context.Context, args []string, in *os.File, out, err
 			if err != nil {
 				return fmt.Errorf("could not install the login service: %w", err)
 			}
-			fmt.Fprintf(out, "Service installed and running under launchd at %s.\n", record.Origin)
+			fmt.Fprintf(out, "Service installed and running under launchd at %s\n", record.Origin)
 		}
 	}
 	if !*noBrowser && openReview(ctx, link) {

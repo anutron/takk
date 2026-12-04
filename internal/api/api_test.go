@@ -307,3 +307,46 @@ func TestEmbeddedDecideAssets(t *testing.T) {
 		}
 	}
 }
+
+func TestDecideRedirects(t *testing.T) {
+	f := setup(t)
+	for _, tc := range []struct{ method, path, location string }{
+		{http.MethodGet, "/", "/decide"},
+		{http.MethodHead, "/?board=2&item=7&filter=a%2Fb+z", "/decide?board=2&item=7&filter=a%2Fb+z"},
+		{http.MethodGet, "/?next=//example.org/%23example", "/decide?next=//example.org/%23example"},
+		{http.MethodGet, "/decide/", "/decide"},
+		{http.MethodHead, "/decide/?board=2", "/decide?board=2"},
+	} {
+		t.Run(tc.method+" "+tc.path, func(t *testing.T) {
+			w := f.call(t, tc.method, tc.path, http.StatusFound, nil, map[string]string{
+				"Authorization": "Bearer bearer-secret",
+				"Cookie":        sessionCookie + "=session-secret",
+			})
+			if got := w.Header().Get("Location"); got != tc.location {
+				t.Errorf("Location = %q, want %q", got, tc.location)
+			}
+			if w.Header().Get("Referrer-Policy") != "no-referrer" || w.Header().Get("Set-Cookie") != "" {
+				t.Errorf("unexpected redirect headers: %v", w.Header())
+			}
+			if w.Body.Len() != 0 {
+				t.Errorf("expected an empty redirect body, got %q", w.Body)
+			}
+		})
+	}
+	for _, tc := range []struct {
+		method, path string
+		status       int
+	}{
+		{http.MethodPost, "/", http.StatusMethodNotAllowed},
+		{http.MethodPost, "/decide/", http.StatusMethodNotAllowed},
+		{http.MethodGet, "/unknown", http.StatusNotFound},
+		{http.MethodGet, "/decide/unknown", http.StatusNotFound},
+	} {
+		req := httptest.NewRequest(tc.method, tc.path, nil)
+		w := httptest.NewRecorder()
+		f.mux.ServeHTTP(w, req)
+		if w.Code != tc.status || w.Header().Get("Location") != "" {
+			t.Errorf("%s %s = %d with Location %q, want %d without a redirect", tc.method, tc.path, w.Code, w.Header().Get("Location"), tc.status)
+		}
+	}
+}

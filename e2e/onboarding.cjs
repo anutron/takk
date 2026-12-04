@@ -107,6 +107,8 @@ async function walk(browser, fixture, phone) {
     await matchesConfig(/^ *domain_origin = "https:\/\/[^"]+"/m);
     await openTab(/^FYIs, 1 open/);
     await seen('Your board now lives at https://takk.board');
+    const domainLink = card('Your board now lives at https://takk.board').getByRole('link', { name: 'https://takk.board' });
+    assert.equal(await domainLink.getAttribute('href'), 'https://takk.board');
     await card('Your board now lives at https://takk.board').getByRole('button', { name: 'Dismiss', exact: true }).click();
     await page.locator('#submit').click();
     await page.getByRole('tab', { name: /^FYIs, 0 open/ }).waitFor();

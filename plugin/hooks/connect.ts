@@ -21,6 +21,7 @@ export type PaneItem = {
 }
 
 export type PaneSnapshot = {
+  boardUrl: string
   items: PaneItem[]
   definitions?: { key: string; version: number; label: string }[]
   next_id?: number
@@ -103,8 +104,9 @@ export async function connect($: Engine): Promise<Connection> {
 
 export async function paneSnapshot($: Engine): Promise<PaneSnapshot> {
   const conn = await connect($)
-  return await request($, conn.base, conn.token, 'GET',
-    `/boards/${conn.boardId}/items?include_closed=true&include_deferred=true&include_definitions=true&limit=100`) as PaneSnapshot
+  const snapshot = await request($, conn.base, conn.token, 'GET',
+    `/boards/${conn.boardId}/items?include_closed=true&include_deferred=true&include_definitions=true&limit=100`) as Omit<PaneSnapshot, 'boardUrl'>
+  return { ...snapshot, boardUrl: conn.base }
 }
 
 export async function setWakeClaim($: Engine, conn: Connection, claim: string, ids: number[], release: boolean): Promise<boolean> {
