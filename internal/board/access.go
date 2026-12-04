@@ -119,9 +119,10 @@ func transact[T any](ctx context.Context, db *sql.DB, fn func(*sql.Tx) (T, error
 
 type access struct {
 	Principal
-	boardID       int64
-	browserBoards string
-	relayedBy     string
+	boardID           int64
+	browserBoards     string
+	relayedBy         string
+	visibleBoardsOnly bool
 }
 
 func (a access) has(grant Grant) bool { return a.Role == Administrator || a.Grants&grant == grant }
@@ -151,6 +152,7 @@ func (s *Service) withAccess(ctx context.Context, tx *sql.Tx, cred Credential, g
 	if !a.has(grant) {
 		return a, ErrForbidden
 	}
+	a.visibleBoardsOnly = a.Role == Human
 	return a, nil
 }
 

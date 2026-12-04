@@ -40,6 +40,8 @@ func TestHiddenBoardAccessChangesDuringHumanReview(t *testing.T) {
 	human := map[string]string{"Origin": origin["Origin"], "X-CSRF-Token": session.CSRF,
 		"Cookie": cookie.Name + "=" + cookie.Value}
 	selection := map[string]any{"board_ids": []int64{1}}
+	pending := decode[struct{ Ticket string }](t,
+		f.call(t, "POST", "/api/v1/human-tickets", 201, selection, bearer(f.human)).Body)
 	response := map[string]any{"actions": []board.Response{
 		{ItemID: 1, ActionID: "answer", ExpectedRevision: 1, Action: "answer", Note: "Approved"},
 	}}
@@ -47,8 +49,17 @@ func TestHiddenBoardAccessChangesDuringHumanReview(t *testing.T) {
 		f.call(t, "GET", "/api/v1"+path, 200, nil, human)
 	}
 	f.call(t, "POST", "/api/v1/boards/counts", 200, selection, human)
+	announcement := decode[board.Item](t, f.call(t, "POST", "/api/v1/boards/1/items", 201,
+		board.PostInput{Kind: "fyi", Subject: "Already read"}, admin).Body)
+	f.call(t, "POST", "/api/v1/boards/1/responses", 200, map[string]any{"actions": []board.Response{
+		{ItemID: announcement.ID, ActionID: "dismiss", ExpectedRevision: announcement.Revision, Action: "dismiss"},
+	}}, human)
+	const receiptPath = "/api/v1/boards/1/receipts/dismiss"
+	f.call(t, "GET", receiptPath, 200, nil, human)
 
 	f.call(t, "PATCH", "/api/v1/boards/1", 200, map[string]any{"hidden": true}, admin)
+	f.call(t, "POST", "/api/v1/human-sessions", 403, pending, origin)
+	f.call(t, "GET", receiptPath, 403, nil, human)
 	for _, path := range []string{"/boards/1", "/boards/1/items", "/boards/1/kinds",
 		"/events?board_id=1", "/events/head?board_id=1"} {
 		f.call(t, "GET", "/api/v1"+path, 403, nil, human)
@@ -87,10 +98,44 @@ func TestHiddenBoardAccessChangesDuringHumanReview(t *testing.T) {
 	f.call(t, "PATCH", "/api/v1/boards/1", 200, map[string]any{"hidden": false}, admin)
 	f.call(t, "GET", "/api/v1/items/1", 200, nil, human)
 	f.call(t, "GET", "/api/v1/boards/1/items", 200, nil, human)
+	f.call(t, "GET", receiptPath, 200, nil, human)
 	f.call(t, "POST", "/api/v1/boards/counts", 200, selection, human)
 	result := decode[struct{ Results []board.ResponseResult }](t,
 		f.call(t, "POST", "/api/v1/boards/1/responses", 200, response, human).Body)
 	if len(result.Results) != 1 || result.Results[0].Receipt == nil || !result.Results[0].Receipt.Item.Terminal {
 		t.Fatalf("answer after restoring visibility = %+v", result.Results)
+	}
+}
+
+func TestHiddenBoardAllowsAdministrativeAssignmentAndTokenIssuance(t *testing.T) {
+	f := setup(t)
+	admin := bearer(f.admin)
+	f.call(t, "POST", "/api/v1/boards", 201, map[string]any{"name": "Hidden"}, admin)
+	f.call(t, "PUT", "/api/v1/boards/1/members/human", 204, map[string]any{"allowed": true}, admin)
+	f.call(t, "PATCH", "/api/v1/boards/1", 200, map[string]any{"hidden": true}, admin)
+
+	item := decode[board.Item](t, f.call(t, "POST", "/api/v1/boards/1/items", 201,
+		board.PostInput{Kind: "decision", Subject: "Assigned decision", Assignee: "human"}, admin).Body)
+	if item.Assignee != "human" {
+		t.Fatalf("assigned decision = %+v", item)
+	}
+	expiry := time.Now().Add(time.Hour)
+	operatorToken, err := f.service.CreateToken(t.Context(), board.Principal{
+		ID: "human", Role: board.Human, Grants: board.GrantRead | board.GrantRespond,
+	}, expiry, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scopedToken, err := f.service.IssueScopedToken(t.Context(), board.Bearer(f.admin), "human", 1, expiry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	itemPath := fmt.Sprintf("/api/v1/items/%d", item.ID)
+	for _, token := range []string{f.human, operatorToken.Secret, scopedToken.Secret} {
+		f.call(t, "GET", itemPath, 404, nil, bearer(token))
+	}
+	f.call(t, "PATCH", "/api/v1/boards/1", 200, map[string]any{"hidden": false}, admin)
+	for _, token := range []string{f.human, operatorToken.Secret, scopedToken.Secret} {
+		f.call(t, "GET", itemPath, 200, nil, bearer(token))
 	}
 }

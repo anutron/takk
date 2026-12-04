@@ -159,6 +159,7 @@ func (s *Service) MintHumanTicketWithReturnLink(ctx context.Context, cred Creden
 		if reviewer.Role != Human || !reviewer.has(GrantRead) {
 			return "", ErrForbidden
 		}
+		reviewer.visibleBoardsOnly = true
 		if len(ids) == 0 || len(ids) > s.settings().HumanSessionBoardLimit || (link != nil && !link.valid()) {
 			return "", ErrInvalid
 		}
@@ -312,6 +313,7 @@ func readHumanSession(ctx context.Context, tx *sql.Tx, cred Credential, grant Gr
 		}
 	}
 	out.access.Role = Human
+	out.access.visibleBoardsOnly = true
 	out.access.Grants &= GrantRead | GrantRespond
 	if !out.access.has(grant) {
 		return out, ErrForbidden

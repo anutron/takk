@@ -16,7 +16,7 @@ Takk releases use annotated semantic version tags, starting with `v0.1.0`, on co
 
 ## v0.6.0
 
-- Human review credentials check board visibility on every request. Hiding a board immediately blocks new reads and responses from existing sessions and removes the board from Decide on refresh. A visible child remains available if it is in scope. Unhiding restores access for sessions that still have the board in scope and retain membership. Administrators and integrations retain their existing access.
+- All human-role credentials, including browser sessions and bearer tokens, check board visibility on every board request. Hiding a board immediately blocks new reads and responses and removes the board from Decide on refresh. A visible child remains available if it is in scope. Unhiding restores access when the credential is still valid and retains board scope and membership. Administrators and integrations retain their existing access.
 
 ## Upcoming API additions
 

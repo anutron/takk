@@ -44,10 +44,7 @@ const boardAccess = ` AND b.mode<>'removed-demo' AND b.namespace=? AND (?=0 OR b
 func (s *Service) boardArgs(a access) []any {
 	key, _, _ := s.ownership(a)
 	cfg := s.settings()
-	// Relayed operations use the privileged caller's visibility and still
-	// check the attributed human's board membership.
-	humanCredential := a.Role == Human && a.relayedBy == ""
-	return []any{cfg.Namespace, a.boardID, a.boardID, humanCredential, a.browserBoards, a.browserBoards,
+	return []any{cfg.Namespace, a.boardID, a.boardID, a.visibleBoardsOnly, a.browserBoards, a.browserBoards,
 		a.Role, a.ID, a.ID, a.Role, cfg.Mode, key, key}
 }
 
