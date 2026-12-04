@@ -250,7 +250,7 @@
   function update(){
     if(finished)return;
     const q=queued(),invalid=q.some(r=>!ready(r));
-    const boards=new Set(q.map(r=>r.role)).size;
+    const boards=selectableRows().length,queuedBoards=new Set(q.map(r=>r.role)).size;
     $('tally').textContent=`${q.length} queued · ${boards} ${boards===1?'board':'boards'}`;$('tally').dataset.queued=String(!!q.length);
     $('submit').disabled=busy||answering||expired||!session?.can_respond||!q.length||invalid;
     $('review').disabled=busy||answering||!q.length;
@@ -259,7 +259,7 @@
     const compact=compactQueue.matches,empty=!q.length;
     $('submit').querySelector('.label').textContent=busy?'Sending…':compact?`Submit (${q.length})`:'Submit';
     $('submit-close').querySelector('.label').textContent=busy?'Sending…':'Submit & close';
-    $('queued-description').textContent=q.some(r=>r.changed&&!r.draft.sent)?'Review changed items before submitting.':invalid?'Add required notes before submitting.':q.length?`${q.length} ${q.length===1?'action':'actions'} across ${boards} ${boards===1?'board':'boards'}. Unselected items stay open.`:'Only selected actions are submitted. Everything else stays open.';
+    $('queued-description').textContent=q.some(r=>r.changed&&!r.draft.sent)?'Review changed items before submitting.':invalid?'Add required notes before submitting.':q.length?`${q.length} ${q.length===1?'action':'actions'} across ${queuedBoards} ${queuedBoards===1?'board':'boards'}. Unselected items stay open.`:'Only selected actions are submitted. Everything else stays open.';
     $('submit').hidden=compact&&empty;
     $('queue-empty').hidden=!compact||!empty;
     $('review').hidden=$('copy').hidden=$('submit-close').hidden=$('queued-description').hidden=compact&&empty;

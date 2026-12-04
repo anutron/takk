@@ -1,0 +1,11 @@
+{
+  "name": "takk",
+  "owner": { "name": "Argus Foundry" },
+  "plugins": [
+    {
+      "name": "takk",
+      "source": "./plugin",
+      "description": "Post board items and receive decisions and updates in Claude Code."
+    }
+  ]
+}

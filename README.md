@@ -14,8 +14,9 @@ Quickstart builds the CLI, registers the project and a local reviewer,
 starts the service on `127.0.0.1:7337` and opens Decide. Accept the demo to
 try all four item kinds. Run `bin/takk status` to check the server and
 `bin/takk stop` to stop it. Rerun quickstart for a new review link or after
-editing preferences. See the [local quickstart](docs/quickstart.md) for headless
-setup, preferences and the Claude Code trial.
+editing preferences. Quickstart can install the Claude Code plugin from
+`argus-foundry/takk` when you opt in. See the [local quickstart](docs/quickstart.md)
+for headless setup, preferences and the one-session Claude Code trial.
 
 See the [REST v1 contract](internal/api/README.md) for board setup, posting,
 response batches, and replay.
@@ -95,6 +96,7 @@ hand. The plugin drift test covers the manifest, MCP config, env lookups,
 data path, registration state keys, and mod commands.
 
 - `plugin/.claude-plugin/plugin.json`: `name`.
+- `.claude-plugin/marketplace.json`: marketplace and plugin names.
 - `plugin/.mcp.json`: the server key and `command`.
 - `plugin/hooks/connect.ts`: the `TAKK_*` variable names, and the data
   directory name in the token search path.

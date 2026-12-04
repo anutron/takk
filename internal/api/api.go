@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/anutron/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/board"
 )
 
 const prefix = "/api/v1"

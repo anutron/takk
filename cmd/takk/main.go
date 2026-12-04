@@ -7,10 +7,10 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/anutron/takk/internal/board"
-	"github.com/anutron/takk/internal/brand"
-	"github.com/anutron/takk/internal/config"
-	"github.com/anutron/takk/internal/store"
+	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/brand"
+	"github.com/argus-foundry/takk/internal/config"
+	"github.com/argus-foundry/takk/internal/store"
 )
 
 const version = "dev"

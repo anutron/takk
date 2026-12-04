@@ -10,8 +10,8 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
-	"github.com/anutron/takk/internal/board"
-	"github.com/anutron/takk/internal/brand"
+	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/brand"
 )
 
 type Config struct {

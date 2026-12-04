@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/anutron/takk/internal/board"
-	"github.com/anutron/takk/internal/brand"
+	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/brand"
 )
 
 func TestQuickstart(t *testing.T) {
@@ -28,8 +28,23 @@ func TestQuickstart(t *testing.T) {
 	home, data, fakeBin := filepath.Join(root, "home"), filepath.Join(root, "data"), filepath.Join(root, "bin")
 	check(t, os.Mkdir(home, 0700))
 	check(t, os.Mkdir(fakeBin, 0700))
-	marker := filepath.Join(root, "claude-ran")
-	check(t, os.WriteFile(filepath.Join(fakeBin, "claude"), []byte("#!/bin/sh\nprintf called > \"$CLAUDE_MARKER\"\n"), 0700))
+	marker := filepath.Join(root, "claude-commands")
+	check(t, os.WriteFile(filepath.Join(fakeBin, "claude"), []byte(`#!/bin/sh
+printf '%s\n' "$*" >> "$CLAUDE_MARKER"
+case "$*" in
+    'plugin list --json')
+        if [ -f "$HOME/installed" ]; then
+            printf '%s\n' '[{"id":"takk@takk","scope":"user","enabled":true}]'
+        else
+            printf '%s\n' '[]'
+        fi
+        ;;
+    'plugin install takk --marketplace argus-foundry/takk --scope user')
+        : > "$HOME/installed"
+        ;;
+    *) exit 2 ;;
+esac
+`), 0700))
 	listener, err := net.Listen("tcp4", "127.0.0.1:0")
 	check(t, err)
 	address := listener.Addr().(*net.TCPAddr)
@@ -38,7 +53,8 @@ func TestQuickstart(t *testing.T) {
 		binary: filepath.Join(checkout, "bin", brand.Name), project: checkout,
 		origin: "http://" + address.String(), client: &http.Client{Timeout: time.Second},
 		env: []string{"PATH=" + fakeBin + string(os.PathListSeparator) + os.Getenv("PATH"), "HOME=" + home,
-			"XDG_CONFIG_HOME=" + home, brand.EnvPrefix() + "PORT=" + fmt.Sprint(address.Port), "CLAUDE_MARKER=" + marker},
+			"XDG_CONFIG_HOME=" + home, "CLAUDE_CONFIG_DIR=" + filepath.Join(home, ".claude"),
+			"CODEX_HOME=" + filepath.Join(home, ".codex"), brand.EnvPrefix() + "PORT=" + fmt.Sprint(address.Port), "CLAUDE_MARKER=" + marker},
 	}
 	dataFlag := "--data-dir=" + data
 	t.Cleanup(func() {
@@ -87,8 +103,8 @@ func TestQuickstart(t *testing.T) {
 	first := run("./quickstart.sh", "--yes", "--no-browser", dataFlag)
 	link, ticket := openLink(first)
 	t.Logf("Quickstart transcript\n%s", strings.ReplaceAll(first, ticket, "[one-use ticket redacted]"))
-	if strings.Contains(first, "claude --plugin-dir") {
-		t.Fatal("default accepted the plugin offer")
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatal("default ran a Claude command")
 	}
 	f.rest(t, f.client, "GET", "/healthz", "", "", 204, nil)
 	jar, err := cookiejar.New(nil)
@@ -144,11 +160,20 @@ func TestQuickstart(t *testing.T) {
 		string(after) != string(credential) || len(items()) != len(firstItems) || run(f.binary, "status", dataFlag) != status {
 		t.Fatal("second setup did not reuse the server, board and credentials with a new ticket")
 	}
-	if !strings.Contains(second, "claude --plugin-dir") {
-		t.Fatal("explicit plugin option did not provide a launch command")
+	const install = "plugin install takk --marketplace argus-foundry/takk --scope user"
+	for _, snippet := range []string{"claude " + install, "claude --plugin-dir", "claude plugin uninstall takk@takk --scope user"} {
+		if !strings.Contains(second, snippet) {
+			t.Errorf("plugin guidance missing %q", snippet)
+		}
 	}
-	if _, err := os.Stat(marker); !os.IsNotExist(err) {
-		t.Fatal("plugin hint executed Claude")
+	third := run(f.binary, "quickstart", "--yes", "--no-browser", "--install-plugin", dataFlag)
+	if !strings.Contains(third, "already installed") {
+		t.Error("quickstart did not report the existing plugin")
+	}
+	commands, err := os.ReadFile(marker)
+	check(t, err)
+	if want := "plugin list --json\n" + install + "\nplugin list --json\n"; string(commands) != want {
+		t.Fatalf("Claude commands = %q, want %q", commands, want)
 	}
 	answer := args{"actions": []board.Response{{ActionID: "try-demo", ItemID: sampleDecision.ID,
 		ExpectedRevision: sampleDecision.Revision, Action: "answer", Choice: "gradual"}}}

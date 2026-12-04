@@ -13,7 +13,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anutron/takk/internal/brand"
+	"github.com/argus-foundry/takk/internal/brand"
 )
 
 const pluginDir = "../../plugin"
@@ -28,6 +28,21 @@ func TestPluginNamesFollowBrand(t *testing.T) {
 	}
 	if err := json.Unmarshal(raw, &manifest); err != nil || manifest.Name != brand.Name {
 		t.Fatalf("plugin name %q, want %q (%v)", manifest.Name, brand.Name, err)
+	}
+	raw, err = os.ReadFile("../../.claude-plugin/marketplace.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var marketplace struct {
+		Name    string
+		Plugins []struct{ Name, Source string }
+	}
+	if err := json.Unmarshal(raw, &marketplace); err != nil {
+		t.Fatal(err)
+	}
+	if marketplace.Name != brand.Name || len(marketplace.Plugins) != 1 ||
+		marketplace.Plugins[0].Name != brand.Name || marketplace.Plugins[0].Source != "./plugin" {
+		t.Fatalf("marketplace does not register %q from ./plugin: %+v", brand.Name, marketplace)
 	}
 	raw, err = os.ReadFile(filepath.Join(pluginDir, ".mcp.json"))
 	if err != nil {

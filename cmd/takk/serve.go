@@ -10,8 +10,8 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/anutron/takk/internal/board"
-	"github.com/anutron/takk/internal/config"
+	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/config"
 )
 
 // Adapter files register their routes here. The process owns one listener and

@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/anutron/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/board"
 )
 
 func (s server) listBoards(r request) {

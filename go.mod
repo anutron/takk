@@ -1,4 +1,4 @@
-module github.com/anutron/takk
+module github.com/argus-foundry/takk
 
 go 1.26.0
 

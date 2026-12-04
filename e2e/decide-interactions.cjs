@@ -51,6 +51,9 @@ async function desktop(page) {
   assert.equal(await page.locator("#status").textContent(), "");
   assert.equal(await page.locator("html").evaluate(node => getComputedStyle(node).colorScheme), "dark");
   const rail = page.locator("#desktop-nav");
+  const tally = page.locator("#tally");
+  assert.equal(await rail.locator("button.rail-row").count(), 2);
+  assert.equal(await tally.textContent(), "0 queued · 2 boards");
   const second = button(rail, /Customer login analytics/);
   assert.equal(await second.locator(".row-counts .seg").count(), 4);
   await second.click();
@@ -78,6 +81,7 @@ async function desktop(page) {
   await editor.press("Escape");
   await page.keyboard.press("1");
   await receipt(page, fixture.first).waitFor();
+  assert.equal(await tally.textContent(), "1 queued · 2 boards");
   await card(page, fixture.next).locator(".next-tag").waitFor();
   await settled(page);
   await page.keyboard.press("k");
@@ -85,6 +89,7 @@ async function desktop(page) {
   await page.keyboard.press("Enter");
   await editor.waitFor();
   await button(card(page, fixture.first), "Clear queued response").click();
+  assert.equal(await tally.textContent(), "0 queued · 2 boards");
 
   const field = card(page, fixture.first).locator('[data-field="body"]');
   await field.focus();
@@ -133,7 +138,7 @@ async function phone(page, launch, width) {
   await button(page.locator("#selection-toolbar"), "Comment").tap();
   const annotations = page.getByRole("dialog", { name: "Annotations" });
   await annotations.getByRole("textbox", { name: "Comment" }).fill("A draft that has not been saved");
-  assert.equal(await page.locator("#tally").textContent(), "0 queued · 0 boards");
+  assert.equal(await page.locator("#tally").textContent(), "0 queued · 2 boards");
   await button(annotations, "Close").tap();
   await tab(page, "Actions").tap();
   await button(card(page, fixture.blocking), "Done").tap();

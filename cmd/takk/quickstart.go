@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -18,9 +19,9 @@ import (
 	"strings"
 
 	"github.com/BurntSushi/toml"
-	"github.com/anutron/takk/internal/board"
-	"github.com/anutron/takk/internal/brand"
-	"github.com/anutron/takk/internal/config"
+	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/brand"
+	"github.com/argus-foundry/takk/internal/config"
 	"github.com/mattn/go-isatty"
 	"golang.org/x/sys/unix"
 )
@@ -56,7 +57,7 @@ func quickstartCommand(ctx context.Context, args []string, in *os.File, out, err
 	yes := flags.Bool("yes", false, "accept the defaults without prompting")
 	noBrowser := flags.Bool("no-browser", false, "print the review link")
 	noDemo := flags.Bool("no-demo", false, "open the project board without creating the demo")
-	wantPlugin := flags.Bool("install-plugin", false, "show the Claude session-only plugin launch command")
+	wantPlugin := flags.Bool("install-plugin", false, "install the Claude Code plugin at user scope")
 	dataDir := flags.String("data-dir", "", "data directory")
 	if err := flags.Parse(args); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
@@ -104,7 +105,7 @@ func quickstartCommand(ctx context.Context, args []string, in *os.File, out, err
 	}
 	binDir := filepath.Dir(executable)
 	checkout := filepath.Dir(binDir)
-	offerClaude(cfg, checkout, binDir, *wantPlugin, interactive, input, out)
+	offerClaude(ctx, cfg, checkout, binDir, *wantPlugin, interactive, input, out)
 
 	fmt.Fprintln(out, "\nNext steps")
 	fmt.Fprintf(out, "  Preferences: %s\n", setup.configFile)
@@ -301,19 +302,69 @@ func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 }
 
-func offerClaude(cfg config.Config, checkout, binDir string, requested, interactive bool, input *bufio.Reader, out io.Writer) {
-	if _, err := exec.LookPath("claude"); err != nil {
+func offerClaude(ctx context.Context, cfg config.Config, checkout, binDir string, requested, interactive bool, input *bufio.Reader, out io.Writer) {
+	claude, err := exec.LookPath("claude")
+	if err != nil {
 		fmt.Fprintln(out, "Claude Code CLI unavailable. Skipping the plugin offer.")
 		return
 	}
-	fmt.Fprintln(out, "Optional Claude plugin: print a command that loads the local mod, skills and MCP connection for one session.")
-	fmt.Fprintln(out, "Use the command after the repository moves to argus-foundry.")
-	if !requested && (!interactive || !confirm(input, out, "Show the Claude launch command? [y/N] ", false)) {
+	prefix := brand.EnvPrefix()
+	launch := fmt.Sprintf("PATH=%s:\"$PATH\" %sDATA_DIR=%s %sPORT=%d claude",
+		shellQuote(binDir), prefix, shellQuote(cfg.DataDir), prefix, cfg.Port)
+	fmt.Fprintf(out, "Try the Claude Code plugin for one session:\n  %s --plugin-dir %s\n",
+		launch, shellQuote(filepath.Join(checkout, "plugin")))
+	if !requested && !interactive {
+		fmt.Fprintln(out, "For persistent Claude Code installation, rerun quickstart with --install-plugin.")
 		return
 	}
-	prefix := brand.EnvPrefix()
-	fmt.Fprintf(out, "  PATH=%s:\"$PATH\" %sDATA_DIR=%s %sPORT=%d claude --plugin-dir %s\n",
-		shellQuote(binDir), prefix, shellQuote(cfg.DataDir), prefix, cfg.Port, shellQuote(filepath.Join(checkout, "plugin")))
+	pluginID := brand.Name + "@" + brand.Name
+	installed, err := claudePluginInstalled(ctx, claude, pluginID)
+	if err != nil {
+		fmt.Fprintf(out, "Could not check Claude Code plugins: %v. Skipping installation.\n", err)
+		return
+	}
+	uninstall := "claude plugin uninstall " + pluginID + " --scope user"
+	if installed {
+		fmt.Fprintln(out, "The Claude Code plugin is already installed.")
+	} else {
+		install := []string{"plugin", "install", brand.Name, "--marketplace", "argus-foundry/" + brand.Name, "--scope", "user"}
+		fmt.Fprintln(out, "Optional persistent Claude Code plugin (user scope):")
+		fmt.Fprintf(out, "  claude %s\n", strings.Join(install, " "))
+		fmt.Fprintf(out, "  Uninstall: %s\n", uninstall)
+		if !requested && !confirm(input, out, "Install the Claude Code plugin? [y/N] ", false) {
+			return
+		}
+		cmd := exec.CommandContext(ctx, claude, install...)
+		cmd.Stdout, cmd.Stderr = out, out
+		if err := cmd.Run(); err != nil {
+			fmt.Fprintf(out, "Claude Code plugin installation failed: %v\n", err)
+			return
+		}
+		fmt.Fprintln(out, "Claude Code plugin installed.")
+	}
+	fmt.Fprintf(out, "Launch Claude Code from this project:\n  %s\n", launch)
+	if installed {
+		fmt.Fprintf(out, "  Uninstall (user scope): %s\n", uninstall)
+	}
+}
+
+func claudePluginInstalled(ctx context.Context, claude, pluginID string) (bool, error) {
+	raw, err := exec.CommandContext(ctx, claude, "plugin", "list", "--json").Output()
+	if err != nil {
+		return false, err
+	}
+	var plugins []struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(raw, &plugins); err != nil {
+		return false, err
+	}
+	for _, plugin := range plugins {
+		if plugin.ID == pluginID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func demoCommand(ctx context.Context, args []string, out, errOut io.Writer) error {
