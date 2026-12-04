@@ -105,6 +105,21 @@ async function checkReview(browser) {
   await page.locator("#submit").tap();
   await page.getByText("Answers sent", { exact: true }).waitFor();
   await work.waitFor({ state: "detached" });
+  const parentRow = page.locator(`#desktop-nav [data-role="${fixture.parent.id}"]`);
+  const childRow = page.locator(`#desktop-nav button[data-role="${fixture.child.id}"]`);
+  assert.equal(await childRow.locator(".row-branch").count(), 1);
+  const hidden = await page.request.patch(fixture.upstream + "/api/v1/boards/" + fixture.parent.id, {
+    headers: { Authorization: "Bearer " + fixture.admin },
+    data: { hidden: true },
+  });
+  assert.equal(hidden.status(), 200);
+  const parentItems = "/api/v1/boards/" + fixture.parent.id + "/items";
+  assert.equal(await page.evaluate(async path => (await fetch(path)).status, parentItems), 403);
+  await parentRow.waitFor({ state: "detached" });
+  assert.equal(await childRow.locator(".row-branch").count(), 0);
+  assert.equal(await childRow.locator(".row-counts .decision").textContent(), "1");
+  await tab(page, "Decisions").tap();
+  await page.getByRole("heading", { name: "Choose a rollout" }).waitFor();
   assert(requests.every(url => url.origin === fixture.origin));
 }
 

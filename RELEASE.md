@@ -14,6 +14,10 @@ Takk releases use annotated semantic version tags, starting with `v0.1.0`, on co
 3. The release owner publishes the `v0.4.0` tag on the verified `main` commit in the canonical Go module repository, `github.com/argus-foundry/takk`. Verify resolution with `go mod download -json github.com/argus-foundry/takk@v0.4.0`.
 4. In Argus, run `make takk-bump VERSION=v0.4.0` and verify its pinned build loads Decide assets and opens or migrates its board database. Argus should use the released module without a local `replace` directive.
 
+## v0.6.0
+
+- Human review credentials check board visibility on every request. Hiding a board immediately blocks new reads and responses from existing sessions and removes the board from Decide on refresh. A visible child remains available if it is in scope. Unhiding restores access for sessions that still have the board in scope and retain membership. Administrators and integrations retain their existing access.
+
 ## Upcoming API additions
 
 - Use `GET /api/v1/events/head` or Go `Client.EventsHead` to follow changes from the current event position.
