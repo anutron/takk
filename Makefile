@@ -1,6 +1,6 @@
 .DEFAULT_GOAL := build
 
-.PHONY: build test vet
+.PHONY: build test vet e2e
 
 build:
 	mkdir -p bin
@@ -11,3 +11,6 @@ test:
 
 vet:
 	go vet ./...
+
+e2e:
+	go test -tags=e2e -count=1 -v ./e2e
