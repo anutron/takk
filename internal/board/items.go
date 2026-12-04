@@ -78,76 +78,80 @@ func (s *Service) Post(ctx context.Context, cred Credential, boardID int64, inpu
 		if err != nil {
 			return Item{}, err
 		}
-		if !validItemContent(input.Subject, input.Body) || !validKindKey(input.Kind) {
-			return Item{}, ErrInvalid
-		}
-		enabled, err := s.enabledKeys(b)
-		if err != nil {
-			return Item{}, err
-		}
-		found := false
-		for _, key := range enabled {
-			if key == input.Kind {
-				found = true
-				break
-			}
-		}
-		if !found {
-			return Item{}, fmt.Errorf("%w: kind is not enabled", ErrInvalid)
-		}
-		k, err := s.loadKind(ctx, tx, input.Kind, 0)
-		if err != nil {
-			return Item{}, err
-		}
-		actor, err := actorFor(ctx, tx, a, input.Actor)
-		if err != nil {
-			return Item{}, err
-		}
-		assignee := input.Assignee
-		if assignee == "" {
-			assignee = actor
-		}
-		if assignee != a.ID {
-			if assignee != actor && !a.has(GrantManageBoard) {
-				return Item{}, ErrForbidden
-			}
-			p, err := readPrincipal(ctx, tx, assignee)
-			if errors.Is(err, sql.ErrNoRows) {
-				return Item{}, ErrForbidden
-			}
-			if err != nil {
-				return Item{}, err
-			}
-			if _, err := s.boardFor(ctx, tx, access{Principal: p}, b.ID); err != nil {
-				return Item{}, err
-			}
-		}
-		fields := mergeFields(nil, input.Fields)
-		if (k.Key == "action" || k.Key == "todo") && fieldString(fields, "trigger") != "" && fields["trigger_pending"] == nil {
-			fields["trigger_pending"] = json.RawMessage("true")
-		}
-		// A null value is allowed only as an explicit removal on update.
-		for key, value := range input.Fields {
-			if value == nil || strings.TrimSpace(string(value)) == "null" {
-				return Item{}, fmt.Errorf("%w: null field %s", ErrInvalid, key)
-			}
-		}
-		if err := s.validateFields(ctx, tx, k, b.ID, fields); err != nil {
-			return Item{}, err
-		}
-		now := time.Now().UTC()
-		i := Item{BoardID: b.ID, Kind: k.Key, KindVersion: k.Version, Subject: input.Subject, Body: input.Body, Fields: fields,
-			State: k.Initial, Revision: 1, CreatedAt: now, UpdatedAt: now, Author: actor, UpdatedBy: actor, Assignee: assignee, AuthorPrincipal: a.ID, UpdatedByPrincipal: a.ID}
-		setAttention(&i, k)
-		err = tx.QueryRowContext(ctx, `INSERT INTO items(board_id,kind,kind_version,revision,payload) VALUES(?,?,?,?, '{}') RETURNING id`, b.ID, k.Key, k.Version, i.Revision).Scan(&i.ID)
-		if err != nil {
-			return Item{}, err
-		}
-		if err := s.saveItem(ctx, tx, i, i.Revision, "posted", now); err != nil {
-			return Item{}, err
-		}
-		return i, nil
+		return s.postOnBoard(ctx, tx, a, b, input)
 	})
+}
+
+func (s *Service) postOnBoard(ctx context.Context, tx *sql.Tx, a access, b boardRecord, input PostInput) (Item, error) {
+	if !validItemContent(input.Subject, input.Body) || !validKindKey(input.Kind) {
+		return Item{}, ErrInvalid
+	}
+	enabled, err := s.enabledKeys(b)
+	if err != nil {
+		return Item{}, err
+	}
+	found := false
+	for _, key := range enabled {
+		if key == input.Kind {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return Item{}, fmt.Errorf("%w: kind is not enabled", ErrInvalid)
+	}
+	k, err := s.loadKind(ctx, tx, input.Kind, 0)
+	if err != nil {
+		return Item{}, err
+	}
+	actor, err := actorFor(ctx, tx, a, input.Actor)
+	if err != nil {
+		return Item{}, err
+	}
+	assignee := input.Assignee
+	if assignee == "" {
+		assignee = actor
+	}
+	if assignee != a.ID {
+		if assignee != actor && !a.has(GrantManageBoard) {
+			return Item{}, ErrForbidden
+		}
+		p, err := readPrincipal(ctx, tx, assignee)
+		if errors.Is(err, sql.ErrNoRows) {
+			return Item{}, ErrForbidden
+		}
+		if err != nil {
+			return Item{}, err
+		}
+		if _, err := s.boardFor(ctx, tx, access{Principal: p}, b.ID); err != nil {
+			return Item{}, err
+		}
+	}
+	fields := mergeFields(nil, input.Fields)
+	if (k.Key == "action" || k.Key == "todo") && fieldString(fields, "trigger") != "" && fields["trigger_pending"] == nil {
+		fields["trigger_pending"] = json.RawMessage("true")
+	}
+	// A null value is allowed only as an explicit removal on update.
+	for key, value := range input.Fields {
+		if value == nil || strings.TrimSpace(string(value)) == "null" {
+			return Item{}, fmt.Errorf("%w: null field %s", ErrInvalid, key)
+		}
+	}
+	if err := s.validateFields(ctx, tx, k, b.ID, fields); err != nil {
+		return Item{}, err
+	}
+	now := time.Now().UTC()
+	i := Item{BoardID: b.ID, Kind: k.Key, KindVersion: k.Version, Subject: input.Subject, Body: input.Body, Fields: fields,
+		State: k.Initial, Revision: 1, CreatedAt: now, UpdatedAt: now, Author: actor, UpdatedBy: actor, Assignee: assignee, AuthorPrincipal: a.ID, UpdatedByPrincipal: a.ID}
+	setAttention(&i, k)
+	err = tx.QueryRowContext(ctx, `INSERT INTO items(board_id,kind,kind_version,revision,payload) VALUES(?,?,?,?, '{}') RETURNING id`, b.ID, k.Key, k.Version, i.Revision).Scan(&i.ID)
+	if err != nil {
+		return Item{}, err
+	}
+	if err := s.saveItem(ctx, tx, i, i.Revision, "posted", now); err != nil {
+		return Item{}, err
+	}
+	return i, nil
 }
 
 func mergeFields(existing, patch map[string]json.RawMessage) map[string]json.RawMessage {

@@ -2,16 +2,20 @@
 
 A decision board for long-running AI agents
 
-## Local review
+## Getting started
 
-Run `make build`, then start `bin/takk serve`. The service listens at
-`http://127.0.0.1:7337` by default, and `GET /healthz` returns 204 when it is running.
+Run this from the checkout on macOS or Linux with Go installed.
 
-Use `takk token create -role human reviewer` to register a reviewer. A board
-manager grants that principal membership on each board to review. With the
-reviewer credential in `TAKK_TOKEN`, run `takk decide 1` to print a one-use
-review URL for board 1. Pass additional board IDs to review them in one tab.
-Open the link within 90 seconds.
+```sh
+./quickstart.sh
+```
+
+Quickstart builds the CLI, registers the project and a local reviewer,
+starts the service on `127.0.0.1:7337` and opens Decide. Accept the demo to
+try all four item kinds. Run `bin/takk status` to check the server and
+`bin/takk stop` to stop it. Rerun quickstart for a new review link or after
+editing preferences. See the [local quickstart](docs/quickstart.md) for headless
+setup, preferences and the Claude Code trial.
 
 See the [REST v1 contract](internal/api/README.md) for board setup, posting,
 response batches, and replay.
@@ -79,7 +83,7 @@ writes only under the data directory.
 The mod does not start the service by default. Set `TAKK_AUTOSTART=1` in the
 environment you launch Claude from, or run `/board start`, and the mod runs
 `takk serve` as a child of the session if nothing answers on the health
-endpoint. The child ends with the session, so use `takk serve` yourself when
+endpoint. The child ends with the session, so use `./quickstart.sh` when
 boards should outlive it. `TAKK_PORT` moves the port the mod and proxy use,
 matching the service's own port setting.
 
