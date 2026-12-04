@@ -1,0 +1,33 @@
+## MODIFIED Requirements
+
+### Requirement: One-command local setup
+
+The checkout script, CLI quickstart, and Claude Code quickstart SHALL share question-free CLI provisioning. The checkout script SHALL check for Go and build the branded binary. The Claude command SHALL use the binary on PATH, build it in a checkout, or install the latest Go module command, in that order. If Go is needed and unavailable, the command SHALL show one clear installation message. Provisioning SHALL preserve existing preferences and reuse valid local agent and reviewer credentials. Durable credentials SHALL stay private at mode 0600 and SHALL never appear in output.
+
+#### Scenario: Run setup again
+
+- **WHEN** the operator repeats quickstart for the same checkout and data directory
+- **THEN** the service and credentials are reused and a fresh review URL is available.
+
+### Requirement: Optional demo and browser
+
+Quickstart SHALL create a dedicated demo board by default with one explanatory decision, FYI, action and todo. The decision SHALL have options and a recommendation. The demo SHALL be removable through `demo --reset`. Quickstart SHALL open `/decide` with a fresh ticket or print the URL if disabled or unavailable.
+
+#### Scenario: Headless setup
+
+- **WHEN** setup runs with `--no-browser`
+- **THEN** setup provisions without prompts and prints a one-use review URL.
+
+#### Scenario: Opt out of the demo
+
+- **WHEN** the operator uses `--no-demo`
+- **THEN** setup skips demo creation and opens or prints review for their project board and onboarding.
+
+### Requirement: Client and preference guidance
+
+Quickstart SHALL complete without an installation prompt. It SHALL provide the install and uninstall instructions, Claude launch guidance, Codex docs path, preference file, start and stop commands and log path.
+
+#### Scenario: Quickstart with Claude Code
+
+- **WHEN** quickstart runs inside an installed Claude Code plugin
+- **THEN** it provisions the local board without requesting installation consent.
