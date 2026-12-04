@@ -1,0 +1,466 @@
+package board
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"regexp"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+type FieldType string
+
+const (
+	FieldText      FieldType = "text"
+	FieldBoolean   FieldType = "boolean"
+	FieldTime      FieldType = "time"
+	FieldEnum      FieldType = "enum"
+	FieldReference FieldType = "reference"
+	FieldOptions   FieldType = "options"
+)
+
+type Field struct {
+	Key      string    `json:"key"`
+	Label    string    `json:"label,omitempty"`
+	Type     FieldType `json:"type"`
+	Required bool      `json:"required,omitempty"`
+	MaxBytes int       `json:"max_bytes,omitempty"`
+	Values   []string  `json:"values,omitempty"`
+}
+
+type State struct {
+	Key      string `json:"key"`
+	Terminal bool   `json:"terminal,omitempty"`
+}
+
+type Feedback string
+
+const (
+	FeedbackSilent     Feedback = "silent"
+	FeedbackComment    Feedback = "comment"
+	FeedbackAnswer     Feedback = "answer"
+	FeedbackTransition Feedback = "transition"
+)
+
+type Transition struct {
+	Key              string   `json:"key"`
+	From             string   `json:"from"`
+	To               string   `json:"to"`
+	Roles            []Role   `json:"roles"`
+	Feedback         Feedback `json:"feedback"`
+	OptionsField     string   `json:"options_field,omitempty"`
+	AssigneeOnly     bool     `json:"assignee_only,omitempty"`
+	StampStart       bool     `json:"stamp_start,omitempty"`
+	AllowAnnotations bool     `json:"allow_annotations,omitempty"`
+	RequireFeedback  bool     `json:"require_feedback,omitempty"`
+}
+
+type Kind struct {
+	Key          string            `json:"key"`
+	Version      int               `json:"version"`
+	Label        string            `json:"label"`
+	Purpose      string            `json:"purpose"`
+	Initial      string            `json:"initial"`
+	Fields       []Field           `json:"fields"`
+	States       []State           `json:"states"`
+	Transitions  []Transition      `json:"transitions"`
+	UnreadOnEdit bool              `json:"unread_on_edit"`
+	Quiet        bool              `json:"quiet,omitempty"`
+	Presentation map[string]string `json:"presentation,omitempty"`
+}
+
+type Option struct {
+	ID       string `json:"id"`
+	Label    string `json:"label"`
+	Summary  string `json:"summary,omitempty"`
+	Upside   string `json:"upside,omitempty"`
+	Downside string `json:"downside,omitempty"`
+}
+
+type Options struct {
+	Options              []Option `json:"options"`
+	Recommended          string   `json:"recommended,omitempty"`
+	Reason               string   `json:"reason,omitempty"`
+	RequireAlternateNote bool     `json:"require_alternate_note,omitempty"`
+}
+
+var kindPart = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,39}$`)
+var optionKey = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,39}$`)
+
+func validKindKey(key string) bool {
+	namespace, name, ok := strings.Cut(key, "/")
+	if ok {
+		return kindPart.MatchString(namespace) && kindPart.MatchString(name)
+	}
+	return key == "decision" || key == "fyi" || key == "action" || key == "todo"
+}
+
+func validKindList(keys []string) bool {
+	if len(keys) > 64 {
+		return false
+	}
+	seen := map[string]bool{}
+	for _, key := range keys {
+		if !validKindKey(key) || seen[key] {
+			return false
+		}
+		seen[key] = true
+	}
+	return true
+}
+
+func (k Kind) state(key string) (State, bool) {
+	for _, state := range k.States {
+		if state.Key == key {
+			return state, true
+		}
+	}
+	return State{}, false
+}
+
+func (k Kind) transition(key, from string) (Transition, bool) {
+	for _, tr := range k.Transitions {
+		if tr.Key == key && tr.From == from {
+			return tr, true
+		}
+	}
+	return Transition{}, false
+}
+
+func (k Kind) validate() error {
+	invalid := func(reason string) error { return fmt.Errorf("%w: kind %s", ErrInvalid, reason) }
+	if !validKindKey(k.Key) || !strings.Contains(k.Key, "/") || !validText(k.Label, 128, true) || !validText(k.Purpose, 4096, true) ||
+		len(k.Fields) > 32 || len(k.States) > 16 || len(k.Transitions) > 64 || len(k.Presentation) > 16 {
+		return invalid("definition or resource limit")
+	}
+	for key, value := range k.Presentation {
+		if !kindPart.MatchString(key) || !validText(value, 512, false) {
+			return invalid("presentation hint")
+		}
+	}
+	fields := map[string]FieldType{}
+	for _, field := range k.Fields {
+		if !kindPart.MatchString(field.Key) || fields[field.Key] != "" || !validText(field.Label, 128, false) ||
+			field.MaxBytes < 0 || field.MaxBytes > 16384 || field.Type != FieldText && field.MaxBytes != 0 || field.Type != FieldEnum && len(field.Values) != 0 {
+			return invalid("field definition")
+		}
+		switch field.Type {
+		case FieldText, FieldBoolean, FieldTime, FieldReference, FieldOptions:
+		case FieldEnum:
+			if len(field.Values) == 0 || len(field.Values) > 32 {
+				return invalid("enum values")
+			}
+			seen := map[string]bool{}
+			for _, value := range field.Values {
+				if !validText(value, 128, true) || seen[value] {
+					return invalid("enum value")
+				}
+				seen[value] = true
+			}
+		default:
+			return invalid("primitive field type")
+		}
+		fields[field.Key] = field.Type
+	}
+	states := map[string]State{}
+	for _, state := range k.States {
+		if !kindPart.MatchString(state.Key) || states[state.Key].Key != "" {
+			return invalid("state")
+		}
+		states[state.Key] = state
+	}
+	if initial, ok := states[k.Initial]; !ok || initial.Terminal {
+		return invalid("initial state")
+	}
+	seen := map[[2]string]bool{}
+	for _, tr := range k.Transitions {
+		key := [2]string{tr.From, tr.Key}
+		from, to := states[tr.From], states[tr.To]
+		if !kindPart.MatchString(tr.Key) || seen[key] || from.Key == "" || from.Terminal || to.Key == "" || len(tr.Roles) == 0 || len(tr.Roles) > 4 {
+			return invalid("transition")
+		}
+		seen[key] = true
+		for _, role := range tr.Roles {
+			if !validRole(role) {
+				return invalid("transition role")
+			}
+		}
+		switch tr.Feedback {
+		case FeedbackSilent, FeedbackTransition:
+		case FeedbackComment:
+			if tr.From != tr.To || tr.StampStart {
+				return invalid("comment transition")
+			}
+		case FeedbackAnswer:
+		default:
+			return invalid("feedback type")
+		}
+		if tr.OptionsField != "" && (tr.Feedback != FeedbackAnswer || fields[tr.OptionsField] != FieldOptions) {
+			return invalid("answer options field")
+		}
+		if tr.StampStart && to.Terminal {
+			return invalid("start transition")
+		}
+		if (tr.AllowAnnotations || tr.RequireFeedback) && tr.Feedback != FeedbackTransition {
+			return invalid("transition feedback settings")
+		}
+	}
+	return nil
+}
+
+func presets(key string) (Kind, bool) {
+	human := []Role{Human}
+	workers := []Role{Agent, Integration, Human}
+	assignedWorker := []Role{Agent, Integration}
+	comment := func(state string) Transition {
+		return Transition{Key: "comment", From: state, To: state, Roles: human, Feedback: FeedbackComment}
+	}
+	k := Kind{Key: key, Version: 1, Initial: "open", UnreadOnEdit: true, States: []State{{Key: "open"}, {Key: "resolved", Terminal: true}}, Transitions: []Transition{comment("open")}}
+	switch key {
+	case "decision":
+		k.Label, k.Purpose = "Decision", "Ask for a human choice that determines how work proceeds."
+		k.Fields = []Field{{Key: "options", Label: "Options", Type: FieldOptions}}
+		k.Transitions = append(k.Transitions, Transition{Key: "answer", From: "open", To: "resolved", Roles: human, Feedback: FeedbackAnswer, OptionsField: "options"})
+	case "fyi":
+		k.Label, k.Purpose = "FYI", "Surface information the human should see."
+		k.Transitions = append(k.Transitions,
+			Transition{Key: "dismiss", From: "open", To: "resolved", Roles: human, Feedback: FeedbackSilent},
+			Transition{Key: "comment_and_dismiss", From: "open", To: "resolved", Roles: human, Feedback: FeedbackTransition, AllowAnnotations: true, RequireFeedback: true})
+	case "action", "todo":
+		k.Fields = []Field{{Key: "trigger", Label: "Trigger", Type: FieldText, MaxBytes: 1024}, {Key: "trigger_pending", Label: "Trigger pending", Type: FieldBoolean}}
+		done := Transition{Key: "done", From: "open", To: "resolved", Roles: workers, Feedback: FeedbackTransition, AssigneeOnly: true}
+		k.Transitions = append(k.Transitions, done)
+		if key == "action" {
+			k.Label, k.Purpose = "Action", "Ask the human to take a concrete step."
+			k.Fields = append(k.Fields, Field{Key: "blocking", Label: "Blocking", Type: FieldBoolean, Required: true}, Field{Key: "command", Label: "Command", Type: FieldText, MaxBytes: 16384})
+		} else {
+			k.Label, k.Purpose = "Todo", "Track future work and its readiness or trigger."
+			k.Quiet = true
+			k.States = append(k.States, State{Key: "started"})
+			k.Transitions = append(k.Transitions,
+				Transition{Key: "start", From: "open", To: "started", Roles: human, Feedback: FeedbackTransition, StampStart: true},
+				Transition{Key: "dropped", From: "open", To: "resolved", Roles: workers, Feedback: FeedbackTransition, AssigneeOnly: true},
+				comment("started"),
+				Transition{Key: "done", From: "started", To: "resolved", Roles: assignedWorker, Feedback: FeedbackTransition, AssigneeOnly: true},
+				Transition{Key: "dropped", From: "started", To: "resolved", Roles: assignedWorker, Feedback: FeedbackTransition, AssigneeOnly: true})
+		}
+	default:
+		return Kind{}, false
+	}
+	return k, true
+}
+
+func (s *Service) loadKind(ctx context.Context, tx *sql.Tx, key string, version int) (Kind, error) {
+	if k, ok := presets(key); ok {
+		if version == 0 || version == 1 {
+			return k, nil
+		}
+		return Kind{}, ErrNotFound
+	}
+	var raw string
+	err := tx.QueryRowContext(ctx, `SELECT definition FROM kinds WHERE namespace=? AND key=? AND (?=0 OR version=?) ORDER BY version DESC LIMIT 1`, s.settings.Namespace, key, version, version).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Kind{}, ErrNotFound
+	}
+	var k Kind
+	if err != nil {
+		return k, err
+	}
+	err = json.Unmarshal([]byte(raw), &k)
+	return k, err
+}
+
+func (s *Service) PublishKind(ctx context.Context, cred Credential, k Kind) (Kind, error) {
+	return authorized(ctx, s, cred, GrantAuthorKind, func(tx *sql.Tx, a access) (Kind, error) {
+		if a.boardID != 0 {
+			return Kind{}, ErrForbidden
+		}
+		if err := k.validate(); err != nil {
+			return Kind{}, err
+		}
+		var next int
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version),0)+1 FROM kinds WHERE namespace=? AND key=?`, s.settings.Namespace, k.Key).Scan(&next); err != nil {
+			return Kind{}, err
+		}
+		if k.Version != 0 && k.Version != next {
+			return Kind{}, ErrConflict
+		}
+		k.Version = next
+		raw, err := json.Marshal(k)
+		if err != nil {
+			return Kind{}, err
+		}
+		if len(raw) > 65536 {
+			return Kind{}, ErrInvalid
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO kinds(namespace,key,version,definition) VALUES(?,?,?,?)`, s.settings.Namespace, k.Key, k.Version, string(raw))
+		return k, err
+	})
+}
+
+func (s *Service) kindCatalog(ctx context.Context, tx *sql.Tx, keys []string) ([]Kind, error) {
+	kinds := make([]Kind, 0, len(keys))
+	for _, key := range keys {
+		k, err := s.loadKind(ctx, tx, key, 0)
+		if err != nil {
+			return nil, err
+		}
+		kinds = append(kinds, k)
+	}
+	return kinds, nil
+}
+
+func (s *Service) enabledKeys(b boardRecord) ([]string, error) {
+	if !b.kinds.Valid {
+		return s.settings.EnabledKinds, nil
+	}
+	var keys []string
+	err := json.Unmarshal([]byte(b.kinds.String), &keys)
+	return keys, err
+}
+
+func (s *Service) Kinds(ctx context.Context, cred Credential, boardID int64) ([]Kind, error) {
+	return authorized(ctx, s, cred, GrantRead, func(tx *sql.Tx, a access) ([]Kind, error) {
+		b, err := s.boardFor(ctx, tx, a, boardID)
+		if err != nil {
+			return nil, err
+		}
+		keys, err := s.enabledKeys(b)
+		if err != nil {
+			return nil, err
+		}
+		return s.kindCatalog(ctx, tx, keys)
+	})
+}
+
+func (s *Service) ItemKind(ctx context.Context, cred Credential, itemID int64) (Kind, error) {
+	return authorized(ctx, s, cred, GrantRead, func(tx *sql.Tx, a access) (Kind, error) {
+		i, _, err := s.itemFor(ctx, tx, a, itemID)
+		if err != nil {
+			return Kind{}, err
+		}
+		return s.loadKind(ctx, tx, i.Kind, i.KindVersion)
+	})
+}
+
+func parseOptions(raw json.RawMessage) (Options, error) {
+	var structure Options
+	if len(raw) > 16384 {
+		return structure, ErrInvalid
+	}
+	decoder := json.NewDecoder(strings.NewReader(string(raw)))
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&structure); err != nil || !json.Valid(raw) || len(structure.Options) < 2 || len(structure.Options) > 4 {
+		return structure, ErrInvalid
+	}
+	seen := map[string]bool{}
+	textOK := func(value string, limit int, multiline bool) bool {
+		return utf8.ValidString(value) && utf8.RuneCountInString(value) <= limit && !strings.ContainsFunc(value, func(r rune) bool { return unicode.IsControl(r) && (!multiline || r != '\n') })
+	}
+	for _, opt := range structure.Options {
+		if !optionKey.MatchString(opt.ID) || opt.ID == "other" || seen[opt.ID] || strings.TrimSpace(opt.Label) == "" ||
+			!textOK(opt.Label, 80, false) || !textOK(opt.Summary, 400, false) || !textOK(opt.Upside, 400, false) || !textOK(opt.Downside, 400, false) {
+			return structure, ErrInvalid
+		}
+		seen[opt.ID] = true
+	}
+	if structure.Recommended != "" && !seen[structure.Recommended] || structure.RequireAlternateNote && structure.Recommended == "" || !textOK(structure.Reason, 400, true) {
+		return structure, ErrInvalid
+	}
+	return structure, nil
+}
+
+func fieldBool(fields map[string]json.RawMessage, key string) bool {
+	var value bool
+	_ = json.Unmarshal(fields[key], &value)
+	return value
+}
+
+func fieldString(fields map[string]json.RawMessage, key string) string {
+	var value string
+	_ = json.Unmarshal(fields[key], &value)
+	return value
+}
+
+func (s *Service) validateFields(ctx context.Context, tx *sql.Tx, kind Kind, boardID int64, fields map[string]json.RawMessage) error {
+	defined := map[string]bool{}
+	size := 0
+	for _, field := range kind.Fields {
+		defined[field.Key] = true
+		raw, ok := fields[field.Key]
+		if !ok && !field.Required {
+			continue
+		}
+		size += len(raw)
+		valid, err := s.validField(ctx, tx, boardID, field, raw)
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return fmt.Errorf("%w: invalid field %s", ErrInvalid, field.Key)
+		}
+	}
+	for key := range fields {
+		if !defined[key] {
+			return fmt.Errorf("%w: unknown field %s", ErrInvalid, key)
+		}
+	}
+	if size > 65536 {
+		return ErrInvalid
+	}
+	if kind.Key == "action" || kind.Key == "todo" {
+		trigger, command := fieldString(fields, "trigger"), fieldString(fields, "command")
+		if trigger != "" && strings.TrimSpace(trigger) == "" || command != "" && strings.TrimSpace(command) == "" ||
+			fieldBool(fields, "trigger_pending") && (trigger == "" || fieldBool(fields, "blocking")) {
+			return ErrInvalid
+		}
+	}
+	return nil
+}
+
+func (s *Service) validField(ctx context.Context, tx *sql.Tx, boardID int64, field Field, raw json.RawMessage) (bool, error) {
+	trimmed := strings.TrimSpace(string(raw))
+	if raw == nil || len(trimmed) > 65536 || trimmed == "null" || !utf8.Valid(raw) || !json.Valid(raw) {
+		return false, nil
+	}
+	switch field.Type {
+	case FieldText, FieldEnum, FieldTime:
+		var value string
+		if err := json.Unmarshal(raw, &value); err != nil {
+			return false, nil
+		}
+		switch field.Type {
+		case FieldEnum:
+			return slices.Contains(field.Values, value), nil
+		case FieldTime:
+			_, err := time.Parse(time.RFC3339Nano, value)
+			return err == nil, nil
+		default:
+			max := field.MaxBytes
+			if max == 0 {
+				max = 4096
+			}
+			return validText(value, max, field.Required), nil
+		}
+	case FieldBoolean:
+		return trimmed == "true" || trimmed == "false", nil
+	case FieldReference:
+		var id int64
+		if err := json.Unmarshal(raw, &id); err != nil || id <= 0 {
+			return false, nil
+		}
+		var found bool
+		err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM items WHERE id=? AND board_id=?)`, id, boardID).Scan(&found)
+		return found, err
+	case FieldOptions:
+		_, err := parseOptions(raw)
+		return err == nil, nil
+	}
+	return false, nil
+}

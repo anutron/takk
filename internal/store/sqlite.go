@@ -1,0 +1,158 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+
+	_ "modernc.org/sqlite"
+)
+
+// Open applies migrations before exposing the database. Immediate transactions
+// serialize check-and-write operations across processes as well as goroutines.
+func Open(ctx context.Context, path string) (*sql.DB, error) {
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDONLY, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := f.Close(); err != nil {
+		return nil, err
+	}
+	dsn := url.URL{Scheme: "file", Path: path, RawQuery: "_pragma=busy_timeout(5000)&_pragma=foreign_keys(ON)&_txlock=immediate"}
+	db, err := sql.Open("sqlite", dsn.String())
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	if err := migrate(ctx, db); err != nil {
+		db.Close()
+		return nil, fmt.Errorf("migrate database: %w", err)
+	}
+	return db, nil
+}
+
+func migrate(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version > len(migrations) {
+		return fmt.Errorf("unsupported schema version %d", version)
+	}
+	for index, migration := range migrations[version:] {
+		if _, err := tx.ExecContext(ctx, migration); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", version+index+1)); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
+var migrations = []string{`
+CREATE TABLE principals (
+	id TEXT PRIMARY KEY,
+	role TEXT NOT NULL,
+	project TEXT NOT NULL,
+	session TEXT NOT NULL,
+	grants INTEGER NOT NULL
+);
+CREATE TABLE boards (
+	id INTEGER PRIMARY KEY,
+	namespace TEXT NOT NULL,
+	mode TEXT NOT NULL,
+	ownership_key TEXT NOT NULL,
+	name TEXT NOT NULL,
+	owner TEXT NOT NULL REFERENCES principals(id),
+	kinds TEXT,
+	event_head INTEGER NOT NULL DEFAULT 0,
+	event_floor INTEGER NOT NULL DEFAULT 0,
+	UNIQUE(namespace, mode, ownership_key)
+);
+CREATE TABLE tokens (
+	id TEXT PRIMARY KEY,
+	principal_id TEXT NOT NULL REFERENCES principals(id),
+	digest BLOB NOT NULL UNIQUE,
+	board_id INTEGER REFERENCES boards(id),
+	expires_at INTEGER NOT NULL,
+	revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE members (
+	board_id INTEGER NOT NULL REFERENCES boards(id),
+	principal_id TEXT NOT NULL REFERENCES principals(id),
+	allowed INTEGER NOT NULL,
+	PRIMARY KEY(board_id, principal_id)
+);
+CREATE INDEX members_by_principal ON members(principal_id, board_id);
+CREATE TABLE selections (
+	namespace TEXT NOT NULL,
+	principal_id TEXT NOT NULL REFERENCES principals(id),
+	session TEXT NOT NULL,
+	board_id INTEGER NOT NULL REFERENCES boards(id),
+	PRIMARY KEY(namespace, principal_id, session)
+);
+CREATE TABLE kinds (
+	namespace TEXT NOT NULL,
+	key TEXT NOT NULL,
+	version INTEGER NOT NULL,
+	definition TEXT NOT NULL,
+	PRIMARY KEY(namespace, key, version)
+);
+CREATE TABLE items (
+	id INTEGER PRIMARY KEY,
+	board_id INTEGER NOT NULL REFERENCES boards(id),
+	kind TEXT NOT NULL,
+	kind_version INTEGER NOT NULL,
+	revision INTEGER NOT NULL,
+	payload TEXT NOT NULL,
+	state TEXT GENERATED ALWAYS AS (json_extract(payload, '$.state')) VIRTUAL,
+	terminal INTEGER GENERATED ALWAYS AS (json_extract(payload, '$.terminal')) VIRTUAL,
+	deferred INTEGER GENERATED ALWAYS AS (json_type(payload, '$.deferred_at') IS NOT NULL) VIRTUAL,
+	unread INTEGER GENERATED ALWAYS AS (json_extract(payload, '$.attention_unread')) VIRTUAL
+);
+CREATE INDEX items_by_board ON items(board_id, id);
+CREATE TABLE receipts (
+	board_id INTEGER NOT NULL REFERENCES boards(id),
+	actor_id TEXT NOT NULL REFERENCES principals(id),
+	action_id TEXT NOT NULL,
+	recipient TEXT NOT NULL REFERENCES principals(id),
+	fingerprint BLOB NOT NULL,
+	payload TEXT NOT NULL,
+	PRIMARY KEY(board_id, actor_id, action_id)
+);
+CREATE TABLE events (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	board_id INTEGER NOT NULL REFERENCES boards(id),
+	item_id INTEGER NOT NULL REFERENCES items(id),
+	revision INTEGER NOT NULL,
+	operation TEXT NOT NULL,
+	at TEXT NOT NULL
+);
+CREATE INDEX events_by_board ON events(board_id, id);
+CREATE TABLE notices (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	board_id INTEGER NOT NULL REFERENCES boards(id)
+);
+CREATE TABLE notice_recipients (
+	notice_id INTEGER NOT NULL REFERENCES notices(id),
+	recipient TEXT NOT NULL REFERENCES principals(id),
+	payload TEXT NOT NULL,
+	acked INTEGER NOT NULL DEFAULT 0,
+	PRIMARY KEY(notice_id, recipient)
+);
+CREATE INDEX notices_by_board ON notices(board_id, id);
+CREATE INDEX notices_by_recipient ON notice_recipients(recipient, notice_id) WHERE acked = 0;
+`}
