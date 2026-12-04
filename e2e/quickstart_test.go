@@ -121,8 +121,10 @@ esac
 		return nil, ""
 	}
 	first := run("./quickstart.sh", "--no-browser", dataFlag)
-	if !strings.Contains(first, brand.ReviewCommand) {
-		t.Fatal("quickstart did not explain how to get a fresh review link")
+	canonicalBinary, err := filepath.EvalSymlinks(f.binary)
+	check(t, err)
+	if !strings.Contains(first, "'"+canonicalBinary+"' quickstart --no-demo --no-browser") {
+		t.Error("quickstart did not give a recovery command that works without the CLI on PATH")
 	}
 	link, ticket := openLink(first)
 	t.Logf("Quickstart transcript\n%s", strings.ReplaceAll(first, ticket, "[one-use ticket redacted]"))
@@ -192,6 +194,9 @@ esac
 	claudeSettings := filepath.Join(claudeDir, "settings.json")
 	if _, err := os.Stat(claudeSettings); !os.IsNotExist(err) {
 		t.Fatalf("headless install changed permissions without consent: %v", err)
+	}
+	if installed := strings.Index(second, "Claude Code plugin installed."); installed < 0 || installed > strings.Index(second, "Review link: ") {
+		t.Fatal("quickstart did not wait for optional plugin installation before printing the review link")
 	}
 	again, fresh := openLink(second)
 	after, err := os.ReadFile(credentialPath)
