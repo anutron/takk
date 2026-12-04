@@ -10,22 +10,21 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/argus-foundry/takk/embed"
 	"github.com/argus-foundry/takk/internal/api"
-	"github.com/argus-foundry/takk/internal/board"
 	"github.com/argus-foundry/takk/internal/config"
+	"github.com/argus-foundry/takk/internal/server"
 )
 
-// Adapter files register their routes here. The process owns one listener and
-// one service. Adapters can register independently before main runs.
-var mounts []func(*http.ServeMux, *board.Service) error
-
-func runServer(ctx context.Context, cfg config.Config, service *board.Service) error {
-	return runServerWithSetup(ctx, cfg, service, localSetupEnvironment())
-}
-
-func runServerWithSetup(ctx context.Context, cfg config.Config, service *board.Service, setup setupEnvironment) error {
+func runServerWithSetup(ctx context.Context, cfg config.Config, setup setupEnvironment) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
+	embedded, err := embed.New(ctx, embed.Options{DataDir: cfg.DataDir, Settings: cfg.Settings(), RedirectRoot: true})
+	if err != nil {
+		return err
+	}
+	defer embedded.Close()
+	mux, service := server.Local(embedded)
 	managed := cfg.Listen == "127.0.0.1"
 	if managed {
 		lock, err := lockFile(ctx, filepath.Join(cfg.DataDir, "serve.lock"), false)
@@ -38,19 +37,12 @@ func runServerWithSetup(ctx context.Context, cfg config.Config, service *board.S
 		defer lock.Close()
 	}
 	var instance string
-	mux := http.NewServeMux()
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
-		if instance != "" {
+	handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if instance != "" && r.URL.Path == "/healthz" && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 			w.Header().Set(instanceHeader, instance)
 		}
-		w.WriteHeader(http.StatusNoContent)
+		embedded.ServeHTTP(w, r)
 	})
-	for _, mount := range mounts {
-		if err := mount(mux, service); err != nil {
-			return err
-		}
-	}
 	settings := newServerSettings(cfg, service, setup)
 	api.MountSettings(mux, service, localReviewer.ID, settings)
 	if err := cfg.ValidateListener(); err != nil {
@@ -61,7 +53,7 @@ func runServerWithSetup(ctx context.Context, cfg config.Config, service *board.S
 		return err
 	}
 	defer listener.Close()
-	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+	server := &http.Server{Handler: handler, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
 		WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	result := make(chan error, 1)

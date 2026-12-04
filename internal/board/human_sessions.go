@@ -24,6 +24,7 @@ func BrowserSession(secret string) Credential {
 
 type HumanSession struct {
 	PrincipalID string    `json:"principal_id"`
+	DisplayName string    `json:"display_name,omitempty"`
 	CSRF        string    `json:"csrf"`
 	CanRespond  bool      `json:"can_respond"`
 	ExpiresAt   time.Time `json:"expires_at"`
@@ -197,12 +198,12 @@ func readHumanSession(ctx context.Context, tx *sql.Tx, cred Credential, grant Gr
 	digest := sha256.Sum256([]byte(cred.secret))
 	now := time.Now().UnixNano()
 	var expires int64
-	err := tx.QueryRowContext(ctx, `SELECT p.id,p.grants,h.board_ids,h.csrf,
+	err := tx.QueryRowContext(ctx, `SELECT p.id,p.display_name,p.grants,h.board_ids,h.csrf,
 		CASE WHEN t.expires_at=0 THEN h.session_expires ELSE min(h.session_expires,t.expires_at) END
 		FROM human_sessions h JOIN principals p ON p.id=h.principal_id JOIN tokens t ON t.id=h.issuer_token
 		WHERE h.session_digest=? AND h.session_expires>? AND p.role='human'
 		AND t.revoked=0 AND (t.expires_at=0 OR t.expires_at>?)`, digest[:], now, now).
-		Scan(&out.access.ID, &out.access.Grants, &out.access.browserBoards, &out.CSRF, &expires)
+		Scan(&out.access.ID, &out.DisplayName, &out.access.Grants, &out.access.browserBoards, &out.CSRF, &expires)
 	if errors.Is(err, sql.ErrNoRows) {
 		return out, ErrUnauthenticated
 	}

@@ -209,11 +209,6 @@ func launchOnboardingBrowserFixture(t *testing.T, root, home, fakeBin string) on
 	_, err = ensureLocalConfig(cfg)
 	browserCheck(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
-	service, closeDB, err := openBoardService(ctx, cfg)
-	if err != nil {
-		cancel()
-		t.Fatal(err)
-	}
 	ready := filepath.Join(data, "fake-domain-is-ready")
 	resolverDir := filepath.Join(data, "resolvers")
 	browserCheck(t, os.Mkdir(resolverDir, 0700))
@@ -221,7 +216,7 @@ func launchOnboardingBrowserFixture(t *testing.T, root, home, fakeBin string) on
 		findPuma: func() error { _, err := exec.LookPath(filepath.Join(fakeBin, "puma-dev")); return err },
 		client:   &http.Client{Transport: fakeDomainHealth{marker: ready, data: data}}}
 	exit := make(chan error, 1)
-	go func() { exit <- runServerWithSetup(ctx, cfg, service, env) }()
+	go func() { exit <- runServerWithSetup(ctx, cfg, env) }()
 	t.Cleanup(func() {
 		cancel()
 		select {
@@ -232,7 +227,6 @@ func launchOnboardingBrowserFixture(t *testing.T, root, home, fakeBin string) on
 		case <-time.After(8 * time.Second):
 			t.Error("onboarding fixture did not stop")
 		}
-		browserCheck(t, closeDB())
 	})
 	deadline := time.Now().Add(5 * time.Second)
 	for {

@@ -1,0 +1,82 @@
+// Package embed hosts the board service inside a Go application.
+package embed
+
+import (
+	"context"
+	"log/slog"
+	"runtime/debug"
+
+	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/server"
+)
+
+// Version defaults to the module version, or "dev" for a local build. Set
+// github.com/argus-foundry/takk/embed.Version with the linker's -X flag to
+// override it at build time.
+var Version string
+
+func init() {
+	if Version != "" {
+		return
+	}
+	Version = "dev"
+	const module = "github.com/argus-foundry/takk"
+	info, ok := debug.ReadBuildInfo()
+	if !ok {
+		return
+	}
+	if info.Main.Path == module {
+		Version = moduleVersion(&info.Main)
+		return
+	}
+	for _, dep := range info.Deps {
+		if dep.Path == module {
+			Version = moduleVersion(dep)
+			return
+		}
+	}
+}
+
+func moduleVersion(module *debug.Module) string {
+	if module.Replace != nil {
+		module = module.Replace
+	}
+	if module.Version == "" || module.Version == "(devel)" {
+		return "dev"
+	}
+	return module.Version
+}
+
+// VersionHeader identifies the build in GET /healthz responses.
+const VersionHeader = server.VersionHeader
+
+type (
+	Server           = server.Server
+	Settings         = board.Settings
+	OwnershipMode    = board.OwnershipMode
+	BootstrapOptions = board.BootstrapOptions
+	BootstrapResult  = board.BootstrapResult
+)
+
+const (
+	ProjectMode = board.ProjectMode
+	SessionMode = board.SessionMode
+	NamedMode   = board.NamedMode
+)
+
+// Options configures the embedded server. The host owns the HTTP listener.
+type Options struct {
+	DataDir      string
+	Settings     Settings
+	RedirectRoot bool
+	Logger       *slog.Logger
+
+	// TrustedOrigins is reserved for configuring proxied browser sessions.
+	TrustedOrigins []string
+}
+
+// New opens the data directory and constructs the HTTP handler. Its context
+// applies to startup, and each request uses its own context.
+func New(ctx context.Context, options Options) (*Server, error) {
+	return server.New(ctx, options.DataDir, options.Settings, options.RedirectRoot, Version, options.Logger)
+}

@@ -14,18 +14,10 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/argus-foundry/takk/internal/api"
 	"github.com/argus-foundry/takk/internal/board"
 	"github.com/argus-foundry/takk/internal/brand"
 	"github.com/argus-foundry/takk/internal/config"
 )
-
-func init() {
-	mounts = append(mounts, func(mux *http.ServeMux, service *board.Service) error {
-		api.Mount(mux, service)
-		return nil
-	})
-}
 
 func decideCommand(ctx context.Context, cfg config.Config, args []string, out, errOut io.Writer) error {
 	tokenEnv := brand.EnvPrefix() + "TOKEN"

@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"crypto/subtle"
 	"embed"
@@ -18,6 +19,7 @@ import (
 
 const sessionCookie = "board_review"
 const decidePath = "/decide"
+const settingsLink = `<a class="btn ghost icon-btn settings-link" id="settings-link" href="/settings" aria-label="Settings" title="Settings">⚙</a>`
 
 //go:embed static/*
 var decideAssets embed.FS
@@ -25,7 +27,6 @@ var decideAssets embed.FS
 type pageAsset struct{ path, file, contentType string }
 
 func mountDecide(mux *http.ServeMux) {
-	mux.HandleFunc("GET /{$}", redirectToDecide)
 	mux.HandleFunc("GET "+decidePath+"/{$}", redirectToDecide)
 	mountPageAssets(mux,
 		pageAsset{decidePath, "static/decide.html", "text/html; charset=utf-8"},
@@ -53,14 +54,26 @@ func mountPageAssets(mux *http.ServeMux, assets ...pageAsset) {
 				"{{localHost}}", brand.LocalHost(), "{{domainHost}}", brand.DomainHost,
 			).Replace(string(data)))
 		}
+		decideWithSettings := data
+		if asset.path == decidePath {
+			data = bytes.ReplaceAll(data, []byte("{{settingsLink}}"), nil)
+			decideWithSettings = bytes.ReplaceAll(decideWithSettings, []byte("{{settingsLink}}"), []byte(settingsLink))
+		}
 		mux.HandleFunc("GET "+asset.path, func(w http.ResponseWriter, r *http.Request) {
+			content := data
+			if asset.path == decidePath {
+				_, pattern := mux.Handler(&http.Request{Method: http.MethodGet, URL: &url.URL{Path: "/settings"}})
+				if pattern == "GET /settings" {
+					content = decideWithSettings
+				}
+			}
 			noStore(w)
 			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
 			w.Header().Set("Referrer-Policy", "no-referrer")
 			w.Header().Set("Content-Type", asset.contentType)
-			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			w.Header().Set("Content-Length", strconv.Itoa(len(content)))
 			if r.Method != http.MethodHead {
-				_, _ = w.Write(data)
+				_, _ = w.Write(content)
 			}
 		})
 	}

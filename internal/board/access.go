@@ -185,15 +185,8 @@ func (s *Service) CreateToken(ctx context.Context, p Principal, expires time.Tim
 		return IssuedToken{}, ErrInvalid
 	}
 	return transact(ctx, s.db, func(tx *sql.Tx) (IssuedToken, error) {
-		if _, err := tx.ExecContext(ctx, `INSERT INTO principals(id,role,project,session,grants) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, p.ID, p.Role, p.Project, p.Session, p.Grants); err != nil {
+		if err := registerPrincipal(ctx, tx, p); err != nil {
 			return IssuedToken{}, err
-		}
-		registered, err := readPrincipal(ctx, tx, p.ID)
-		if err != nil {
-			return IssuedToken{}, err
-		}
-		if registered != p {
-			return IssuedToken{}, ErrConflict
 		}
 		if boardID != 0 {
 			if _, err := s.boardFor(ctx, tx, access{Principal: p}, boardID); err != nil {
@@ -202,6 +195,20 @@ func (s *Service) CreateToken(ctx context.Context, p Principal, expires time.Tim
 		}
 		return issueToken(ctx, tx, p.ID, expires, boardID)
 	})
+}
+
+func registerPrincipal(ctx context.Context, tx *sql.Tx, p Principal) error {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO principals(id,role,project,session,grants) VALUES(?,?,?,?,?) ON CONFLICT(id) DO NOTHING`, p.ID, p.Role, p.Project, p.Session, p.Grants); err != nil {
+		return err
+	}
+	registered, err := readPrincipal(ctx, tx, p.ID)
+	if err != nil {
+		return err
+	}
+	if registered != p {
+		return ErrConflict
+	}
+	return nil
 }
 
 func readPrincipal(ctx context.Context, tx *sql.Tx, id string) (Principal, error) {

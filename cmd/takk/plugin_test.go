@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/argus-foundry/takk/internal/brand"
+	boardserver "github.com/argus-foundry/takk/internal/server"
 )
 
 const pluginDir = "../../plugin"
@@ -132,11 +133,7 @@ func TestInitCredentialDrivesTheModsPolling(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	for _, mount := range mounts {
-		if err := mount(mux, s); err != nil {
-			t.Fatal(err)
-		}
-	}
+	boardserver.Mount(mux, s, true)
 	server := httptest.NewServer(mux)
 	defer server.Close()
 	secret, err := resolveToken(cfg, func(string) string { return "" }, "/work/demo")

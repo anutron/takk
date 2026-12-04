@@ -1,6 +1,7 @@
 package api
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -29,6 +30,10 @@ func TestSettingsRequiresOwnerBrowserSession(t *testing.T) {
 	ctx := t.Context()
 	backend := &testSettings{}
 	MountSettings(f.mux, f.service, "owner", backend)
+	page := f.call(t, "GET", "/decide", http.StatusOK, nil, nil)
+	if !bytes.Contains(page.Body.Bytes(), []byte(`id="settings-link"`)) {
+		t.Fatal("standalone Decide should link to settings")
+	}
 	const path = "/api/v1/settings"
 	const origin = "http://127.0.0.1:7337"
 	f.call(t, "GET", path, 401, nil, nil)

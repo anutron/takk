@@ -13,13 +13,6 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func init() {
-	mounts = append(mounts, func(mux *http.ServeMux, service *board.Service) error {
-		mux.Handle("/mcp", mcp.NewHandler(service))
-		return nil
-	})
-}
-
 func runMCP(ctx context.Context) error {
 	return mcp.Proxy(ctx, mcpConnection, &sdk.StdioTransport{})
 }

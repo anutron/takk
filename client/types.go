@@ -1,0 +1,186 @@
+package client
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/argus-foundry/takk/internal/api"
+	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/config"
+)
+
+// These types describe the board resources exchanged over REST.
+type (
+	Board             = board.Board
+	OwnershipMode     = board.OwnershipMode
+	Item              = board.Item
+	PostInput         = board.PostInput
+	UpdateInput       = board.UpdateInput
+	ListFilter        = board.ListFilter
+	ItemCounts        = board.ItemCounts
+	Counts            = board.Counts
+	Snapshot          = board.Snapshot
+	Role              = board.Role
+	FieldType         = board.FieldType
+	Field             = board.Field
+	State             = board.State
+	Feedback          = board.Feedback
+	Transition        = board.Transition
+	Kind              = board.Kind
+	Option            = board.Option
+	Options           = board.Options
+	Response          = board.Response
+	ResponseResult    = board.ResponseResult
+	Receipt           = board.Receipt
+	Annotation        = board.Annotation
+	AnnotationOutcome = board.AnnotationOutcome
+	Event             = board.Event
+	EventPage         = board.EventPage
+	ReceiptRef        = board.ReceiptRef
+	Notice            = board.Notice
+	HumanSession      = board.HumanSession
+	SettingsView      = api.SettingsView
+	SettingField      = config.SettingField
+	SettingOption     = config.SettingOption
+)
+
+const (
+	ProjectMode        = board.ProjectMode
+	SessionMode        = board.SessionMode
+	NamedMode          = board.NamedMode
+	Administrator      = board.Administrator
+	Integration        = board.Integration
+	Agent              = board.Agent
+	Human              = board.Human
+	FieldText          = board.FieldText
+	FieldBoolean       = board.FieldBoolean
+	FieldTime          = board.FieldTime
+	FieldEnum          = board.FieldEnum
+	FieldReference     = board.FieldReference
+	FieldOptions       = board.FieldOptions
+	FeedbackSilent     = board.FeedbackSilent
+	FeedbackComment    = board.FeedbackComment
+	FeedbackAnswer     = board.FeedbackAnswer
+	FeedbackTransition = board.FeedbackTransition
+)
+
+type BoardListQuery struct {
+	AfterID int64
+	Limit   int
+}
+
+type BoardList struct {
+	Boards []Board `json:"boards"`
+	NextID int64   `json:"next_id,omitempty"`
+}
+
+type CreateBoardRequest struct {
+	Name   string `json:"name"`
+	Select bool   `json:"select_for_session"`
+}
+
+type BoardSelection struct {
+	BoardID int64 `json:"board_id"`
+}
+
+type BoardSettings struct {
+	Kinds []string `json:"kinds"`
+}
+
+type Membership struct {
+	Allowed bool `json:"allowed"`
+}
+
+type KindList struct {
+	Kinds []Kind `json:"kinds"`
+}
+
+type UpdateItemRequest struct {
+	ExpectedRevision int64 `json:"expected_revision"`
+	UpdateInput
+}
+
+type MigrateItemRequest struct {
+	ExpectedRevision int64                      `json:"expected_revision"`
+	KindVersion      int                        `json:"kind_version"`
+	Fields           map[string]json.RawMessage `json:"fields"`
+}
+
+// AttentionRequest changes exactly one of Read and Deferred.
+type AttentionRequest struct {
+	ExpectedRevision int64 `json:"expected_revision"`
+	Read             *bool `json:"read,omitempty"`
+	Deferred         *bool `json:"deferred,omitempty"`
+}
+
+type ResponsesRequest struct {
+	Actions []Response `json:"actions"`
+}
+
+type ResponsesResult struct {
+	Results []ResponseResult `json:"results"`
+}
+
+type EventsQuery struct {
+	BoardID int64
+	Cursor  string
+	Limit   int
+	Wait    time.Duration
+}
+
+type InboxQuery struct {
+	BoardID int64
+	Limit   int
+}
+
+type InboxResult struct {
+	Notices []Notice `json:"notices"`
+}
+
+type AckInboxRequest struct {
+	BoardID   int64   `json:"board_id"`
+	NoticeIDs []int64 `json:"notice_ids"`
+}
+
+type AckInboxResult struct {
+	Acknowledged int `json:"acknowledged"`
+}
+
+type WakeClaimRequest struct {
+	BoardID   int64   `json:"board_id"`
+	NoticeIDs []int64 `json:"notice_ids"`
+	Claim     string  `json:"claim"`
+	Release   bool    `json:"release"`
+}
+
+type WakeClaimResult struct {
+	Changed int `json:"changed"`
+}
+
+type AgentSessionRequest struct {
+	BoardID     int64  `json:"board_id"`
+	PrincipalID string `json:"principal_id"`
+	TTLSeconds  int    `json:"ttl_seconds"`
+}
+
+type AgentSession struct {
+	Token     string    `json:"token"`
+	TokenID   string    `json:"token_id"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+type HumanTicketRequest struct {
+	PrincipalID string  `json:"principal_id"`
+	BoardIDs    []int64 `json:"board_ids"`
+}
+
+type HumanTicket struct {
+	Ticket string `json:"ticket"`
+}
+
+type DomainHandoff struct {
+	URL string `json:"url"`
+}
+
+// SettingsChanges contains the setting keys and JSON values to update.
+type SettingsChanges map[string]json.RawMessage

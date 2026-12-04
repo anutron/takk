@@ -1,0 +1,39 @@
+## ADDED Requirements
+
+### Requirement: Embedded board server
+
+The module SHALL expose an HTTP handler for REST, MCP, Decide assets and health, and a method to close its database. Embedded servers SHALL leave the root path unregistered by default and SHALL start without standalone lifecycle files or onboarding.
+
+#### Scenario: Host mounts the board server
+
+- **WHEN** a host opens an embedded instance in a fresh directory
+- **THEN** the existing board routes are available and the root returns 404 unless the host enables the redirect
+- **AND** Decide only links to settings when the standalone settings page is mounted
+- **AND** the host can shut down HTTP and close the instance
+
+### Requirement: Administrator bootstrap
+
+Bootstrap SHALL register an administrator and a named human principal, and return their identifiers and an administrator token for the caller to persist.
+
+#### Scenario: Host restarts with its saved token
+
+- **WHEN** bootstrap runs again for the same principals and supplies the saved token
+- **THEN** it returns the same identifiers and token
+
+### Requirement: Typed REST client
+
+The module SHALL expose typed, context-aware operations for every versioned REST route and preserve API error codes and messages.
+
+#### Scenario: Client completes a board workflow
+
+- **WHEN** a client posts and lists an item, submits a response and reads the resulting inbox notice
+- **THEN** it can perform the workflow with public Go types and context-aware calls
+
+### Requirement: Module version
+
+The CLI and health endpoint SHALL report the module version, including a release build override.
+
+#### Scenario: Release build supplies a version
+
+- **WHEN** a release build sets the exported version through linker flags
+- **THEN** the health response and version command report that value
