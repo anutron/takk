@@ -10,6 +10,7 @@ import (
 	"flag"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -51,6 +52,19 @@ func configDigest(cfg config.Config) string {
 
 func (record serverRecord) instance() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(record.Key)))
+}
+
+func (record serverRecord) browserOrigin(dir string) string {
+	cfg, err := config.LoadFor(dir)
+	if err == nil && configDigest(cfg) == record.Config {
+		return cfg.ReviewOrigin()
+	}
+	origin, err := url.Parse(record.Origin)
+	if err != nil || origin.Scheme != "http" {
+		return record.Origin
+	}
+	origin.Host = net.JoinHostPort(brand.LocalHost(), origin.Port())
+	return origin.String()
 }
 
 func (record serverRecord) install(mux *http.ServeMux, stop context.CancelFunc) {
@@ -324,7 +338,7 @@ func lifecycleCommand(ctx context.Context, name string, args []string, out, errO
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(out, "Server is running at %s\n%s\n", record.Origin, reviewLinkHelp(dir))
+		_, err = fmt.Fprintf(out, "Server is running.\nOpen Decide at %s\n%s\n", record.browserOrigin(dir), reviewLinkHelp(dir))
 		return err
 	}
 
@@ -376,7 +390,7 @@ func reportServer(ctx context.Context, dir string, agent *service.Agent, out io.
 	if record.Launchd {
 		manager = "launchd"
 	}
-	_, err = fmt.Fprintf(out, "Server is running at %s (PID %d, %s).\n%s\n", record.Origin, record.PID, manager, reviewLinkHelp(dir))
+	_, err = fmt.Fprintf(out, "Server is running (PID %d, %s).\nOpen Decide at %s\n%s\n", record.PID, manager, record.browserOrigin(dir), reviewLinkHelp(dir))
 	return err
 }
 

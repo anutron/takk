@@ -23,10 +23,10 @@ to install a per-user launchd service. The terminal prompt defaults to No.
 - `./stop.sh` stops the service. An installed LaunchAgent stays available for the next start.
 - `./uninstall.sh` removes the checkout installation and keeps board data by default.
 
-Run `bin/takk status` to see the running server’s address and whether launchd
-manages it. If Decide asks for a fresh review link, run
-`./quickstart.sh --no-demo --no-browser` from your project and open the printed
-link. For headless setup, service commands and manual provisioning, see the
+Run `bin/takk status` to see the review address and whether launchd
+manages the server. If Decide asks for a fresh review link, run the recovery
+command printed by status from the project you want to review. For headless
+setup, service commands and manual provisioning, see the
 [quickstart guide](docs/quickstart.md).
 
 See the [REST v1 contract](internal/api/README.md) for board setup, posting,
@@ -43,14 +43,15 @@ against that service. Hosted MCP clients connect over Streamable HTTP.
 
 ## Connect an MCP client
 
-Start the daemon with `takk serve`. For Streamable HTTP, use
-`http://127.0.0.1:7337/mcp` (or the daemon's configured port) and send a board
-token in the `Authorization: Bearer …` header. Use `takk token create --help`
-for the principal and grant options.
+For local stdio, run quickstart once, then configure your MCP client to run
+`takk mcp` from the project. Use the full path to `bin/takk` if the CLI is
+outside PATH. The first tool call registers the project automatically.
+For an existing credential, set `TAKK_TOKEN` or `TAKK_TOKEN_FILE`.
 
-For stdio, run `takk mcp` with the bearer token in `TAKK_TOKEN` and the same
-port configuration as the daemon. The command forwards tool discovery and
-calls to the local daemon.
+For Streamable HTTP on the local listener, use `http://127.0.0.1:7337/mcp`
+or the daemon's configured port. Send a board token in the
+`Authorization: Bearer …` header. Use `takk token create --help` for the
+principal and grant options.
 
 Use `board_answers` with the cursor from `board_list` to check for feedback.
 Pass `wait_seconds` to wait up to 30 seconds. Use `board_receipt` for full

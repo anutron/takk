@@ -123,7 +123,9 @@ esac
 	first := run("./quickstart.sh", "--no-browser", dataFlag)
 	canonicalBinary, err := filepath.EvalSymlinks(f.binary)
 	check(t, err)
-	if !strings.Contains(first, "'"+canonicalBinary+"' quickstart --no-demo --no-browser") {
+	f.binary = canonicalBinary
+	recovery := "'" + canonicalBinary + "' quickstart --no-demo --no-browser"
+	if !strings.Contains(first, recovery) {
 		t.Error("quickstart did not give a recovery command that works without the CLI on PATH")
 	}
 	link, ticket := openLink(first)
@@ -187,8 +189,9 @@ esac
 		t.Fatal("quickstart printed a durable credential")
 	}
 	status := run(f.binary, "status", dataFlag)
-	if !strings.Contains(status, brand.ReviewCommand) {
-		t.Fatal("status did not explain how to get a fresh review link")
+	reviewOrigin := link.Scheme + "://" + link.Host
+	if !strings.Contains(status, reviewOrigin) || !strings.Contains(status, recovery) {
+		t.Errorf("status did not print the browser origin and checkout recovery command: %s", status)
 	}
 	second := run(f.binary, "quickstart", "--yes", "--no-browser", "--install-plugin", dataFlag)
 	claudeSettings := filepath.Join(claudeDir, "settings.json")
@@ -261,7 +264,7 @@ esac
 		t.Fatal("status did not report shutdown")
 	}
 	for range 2 {
-		if output := run("./start.sh", dataFlag); !strings.Contains(output, f.origin) || !strings.Contains(output, brand.ReviewCommand) {
+		if output := run("./start.sh", dataFlag); !strings.Contains(output, reviewOrigin) || !strings.Contains(output, recovery) {
 			t.Fatalf("start did not print the local URL and fresh link command: %s", output)
 		}
 	}
