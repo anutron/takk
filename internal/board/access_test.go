@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/anutron/takk/internal/board"
+	"github.com/anutron/takk/internal/store"
 )
 
 func TestCredentialScopeAndRevocation(t *testing.T) {
@@ -30,6 +31,13 @@ func TestCredentialScopeAndRevocation(t *testing.T) {
 	if _, err := s.Events(ctx, review, second.ID, "", 10); !errors.Is(err, board.ErrForbidden) {
 		t.Fatalf("cross-board poll: %v", err)
 	}
+	db := must(store.Open(ctx, path))
+	defer db.Close()
+	must(db.ExecContext(ctx, "UPDATE tokens SET expires_at=? WHERE id=?", time.Now().Add(-time.Minute).UnixNano(), scoped.ID))
+	if _, err := s.Events(ctx, review, b.ID, "", 10); !errors.Is(err, board.ErrUnauthenticated) {
+		t.Fatalf("expired credential poll: %v", err)
+	}
+	must(db.ExecContext(ctx, "UPDATE tokens SET expires_at=? WHERE id=?", time.Now().Add(time.Hour).UnixNano(), scoped.ID))
 	if err := s.SetMembership(ctx, admin, b.ID, "reviewer", false); err != nil {
 		t.Fatal(err)
 	}

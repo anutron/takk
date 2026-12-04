@@ -32,6 +32,15 @@ func TestLoad(t *testing.T) {
 	}
 	t.Setenv(prefix+"LISTEN_ADDRESS", "0.0.0.0")
 	if _, err := Load(); err == nil {
-		t.Fatal("accepted off-loopback address")
+		t.Fatal("accepted off-loopback address without TLS")
+	}
+	cfg.Listen = "0.0.0.0"
+	cfg.TLSCertFile = "/cert.pem"
+	if err := cfg.ValidateListener(); err == nil {
+		t.Fatal("accepted TLS certificate without a key")
+	}
+	cfg.TLSKeyFile = "/key.pem"
+	if err := cfg.ValidateListener(); err != nil {
+		t.Fatalf("off-loopback address with TLS: %v", err)
 	}
 }

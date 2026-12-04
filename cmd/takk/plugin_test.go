@@ -9,6 +9,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -50,10 +51,44 @@ func TestPluginNamesFollowBrand(t *testing.T) {
 		t.Fatal(err)
 	}
 	prefix := brand.EnvPrefix()
-	for _, name := range []string{"TOKEN", "TOKEN_FILE", "PORT", "DATA_DIR"} {
-		if !bytes.Contains(connect, []byte("'"+prefix+name+"'")) {
-			t.Errorf("connect.ts does not read %s%s", prefix, name)
+	register, err := os.ReadFile(filepath.Join(pluginDir, "hooks/register.tsx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	envReads := regexp.MustCompile(`\$\.env\.get\('([A-Z_]+)'\)`)
+	want := map[string]bool{"HOME": true, "XDG_CONFIG_HOME": true}
+	for _, name := range []string{"TOKEN", "TOKEN_FILE", "PORT", "DATA_DIR", "AUTOSTART"} {
+		want[prefix+name] = true
+	}
+	for _, source := range [][]byte{connect, register} {
+		for _, match := range envReads.FindAllSubmatch(source, -1) {
+			key := string(match[1])
+			if !want[key] {
+				t.Errorf("unexpected environment lookup %s", key)
+			}
+			delete(want, key)
 		}
+	}
+	if len(want) != 0 {
+		t.Errorf("missing environment lookups: %v", want)
+	}
+	if !bytes.Contains(connect, []byte("/"+brand.Name+"/tokens/")) ||
+		!bytes.Contains(register, []byte("['"+brand.Name+"', 'serve']")) ||
+		!bytes.Contains(register, []byte("Run "+brand.Name+" init")) {
+		t.Fatal("the plugin's paths or commands do not match the brand")
+	}
+	atoms := regexp.MustCompile(`atom\(\{ plugin: '([^']+)'`).FindAllSubmatch(register, -1)
+	if len(atoms) != 2 {
+		t.Fatalf("brand check expected two state atoms, got %d", len(atoms))
+	}
+	for _, match := range atoms {
+		if string(match[1]) != brand.Name {
+			t.Errorf("state atom uses %q, want %q", match[1], brand.Name)
+		}
+	}
+	state, err := os.ReadFile(filepath.Join(pluginDir, "types/index.d.ts"))
+	if err != nil || !bytes.Contains(state, []byte("\n    "+brand.Name+": {")) {
+		t.Fatalf("state declarations do not match the brand: %v", err)
 	}
 }
 

@@ -56,6 +56,7 @@ func Mount(mux *http.ServeMux, service *board.Service) {
 	route("GET /events", "", true, s.events)
 	route("GET /inbox", "", false, s.inbox)
 	route("POST /inbox/ack", "", false, s.ackInbox)
+	route("POST /inbox/wake-claim", "", false, s.wakeClaim)
 	route("POST /agent-sessions", "", false, s.agentSession)
 	route("POST /human-tickets", "", false, s.humanTicket)
 	mux.HandleFunc("POST "+prefix+"/human-sessions", s.exchangeTicket)

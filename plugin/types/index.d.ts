@@ -11,8 +11,6 @@ declare module 'claude-code' {
   interface PluginState {
     takk: {
       status: Status | null
-      /** Notice IDs a wake was already attempted for, newest last. */
-      woken: number[]
       /** The load that owns wakes; an older load's late callback stands down. */
       boot: string
     }

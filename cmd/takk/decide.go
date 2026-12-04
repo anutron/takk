@@ -32,8 +32,9 @@ func decideCommand(ctx context.Context, cfg config.Config, args []string, out, e
 	flags := flag.NewFlagSet(brand.Name+" decide", flag.ContinueOnError)
 	flags.SetOutput(errOut)
 	principal := flags.String("principal", "", "registered human for an administrator-issued ticket")
+	publicOrigin := flags.String("origin", "", "HTTPS origin of a hosted service")
 	flags.Usage = func() {
-		fmt.Fprintf(errOut, "Usage: %s decide [-principal id] board-id [board-id ...]\n", brand.Name)
+		fmt.Fprintf(errOut, "Usage: %s decide [-principal id] [-origin https://host] board-id [board-id ...]\n", brand.Name)
 		fmt.Fprintf(errOut, "Prints a one-time review URL using the credential in %s.\n", tokenEnv)
 		flags.PrintDefaults()
 	}
@@ -66,6 +67,16 @@ func decideCommand(ctx context.Context, cfg config.Config, args []string, out, e
 		return err
 	}
 	origin := url.URL{Scheme: "http", Host: cfg.Address()}
+	if *publicOrigin != "" {
+		hosted, err := url.Parse(*publicOrigin)
+		if err != nil || hosted.Scheme != "https" || hosted.Hostname() == "" || hosted.User != nil ||
+			hosted.Path != "" || hosted.RawQuery != "" || hosted.ForceQuery || hosted.Fragment != "" {
+			return errors.New("provide an HTTPS origin without a path, query or credentials")
+		}
+		origin = *hosted
+	} else if cfg.TLSCertFile != "" {
+		origin.Scheme = "https"
+	}
 	endpoint := origin.JoinPath("/api/v1/human-tickets")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(body))
 	if err != nil {

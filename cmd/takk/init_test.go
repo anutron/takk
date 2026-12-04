@@ -3,10 +3,14 @@ package main
 import (
 	"bytes"
 	"context"
+	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/anutron/takk/internal/board"
 	"github.com/anutron/takk/internal/brand"
@@ -68,12 +72,132 @@ func TestInitWritesPrivateProjectToken(t *testing.T) {
 	if _, err := s.Authenticate(ctx, board.Bearer(strings.TrimSpace(string(next)))); err != nil {
 		t.Fatal(err)
 	}
+	if _, err := s.Authenticate(ctx, cred); !errors.Is(err, board.ErrUnauthenticated) {
+		t.Fatalf("superseded credential still active: %v", err)
+	}
+}
+
+func TestInitIsolatesSessionsOnTheSameBoard(t *testing.T) {
+	ctx := context.Background()
+	s, cfg := newInitService(t)
+	initSession := func(name string, flags ...string) board.Credential {
+		t.Helper()
+		if err := initCommand(ctx, cfg, s, "/work/demo", flags, io.Discard, io.Discard); err != nil {
+			t.Fatal(err)
+		}
+		raw, err := os.ReadFile(filepath.Join(cfg.DataDir, "tokens", name+".token"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return board.Bearer(strings.TrimSpace(string(raw)))
+	}
+	a := initSession("demo")
+	b := initSession("demo.second", "-session", "second")
+	item, err := s.Post(ctx, a, 0, board.PostInput{Kind: "decision", Subject: "Choose"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shared, err := s.ResolveBoard(ctx, b, 0)
+	if err != nil || shared.ID != item.BoardID {
+		t.Fatalf("shared project board: %+v (%v)", shared, err)
+	}
+	issued, err := s.CreateToken(ctx, board.Principal{ID: "admin", Role: board.Administrator}, time.Time{}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := s.Resolve(ctx, board.Bearer(issued.Secret), shared.ID, board.Response{
+		ActionID: "answer", ItemID: item.ID, ExpectedRevision: item.Revision, Action: "answer", Choice: "Yes",
+	})
+	if err != nil || result.Outcome != "resolved" {
+		t.Fatalf("answer: %+v (%v)", result, err)
+	}
+	notices, err := s.Inbox(ctx, a, shared.ID, 10)
+	if err != nil || len(notices) != 1 {
+		t.Fatalf("posting session inbox: %+v (%v)", notices, err)
+	}
+	id := notices[0].ID
+	if notices, err := s.Inbox(ctx, b, shared.ID, 10); err != nil || len(notices) != 0 {
+		t.Fatalf("other session inbox: %+v (%v)", notices, err)
+	}
+	if n, err := s.Acknowledge(ctx, b, shared.ID, []int64{id}); err != nil || n != 0 {
+		t.Fatalf("other session acknowledgment: %d (%v)", n, err)
+	}
+	newB := initSession("demo.second", "-session", "second")
+	if _, err := s.Authenticate(ctx, b); !errors.Is(err, board.ErrUnauthenticated) {
+		t.Fatalf("second session's old token: %v", err)
+	}
+	if _, err := s.Authenticate(ctx, newB); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []int{1, 0} {
+		if n, err := s.Acknowledge(ctx, a, shared.ID, []int64{id}); err != nil || n != want {
+			t.Fatalf("posting session acknowledgment: got %d (%v), want %d", n, err, want)
+		}
+	}
 }
 
 func TestInitRejectsUnusableProject(t *testing.T) {
 	s, cfg := newInitService(t)
 	if err := initCommand(context.Background(), cfg, s, "/", nil, os.Stderr, os.Stderr); err == nil {
 		t.Fatal("expected an error without a project name")
+	}
+}
+
+func TestInitRejectsTokenDirectoryOutsideDataDir(t *testing.T) {
+	ctx := context.Background()
+	s, cfg := newInitService(t)
+	outside := t.TempDir()
+	if err := os.Symlink(outside, filepath.Join(cfg.DataDir, "tokens")); err != nil {
+		t.Fatal(err)
+	}
+	if err := initCommand(ctx, cfg, s, "/work/demo", nil, io.Discard, io.Discard); err == nil {
+		t.Fatal("init accepted a token directory outside its data directory")
+	}
+	files, err := os.ReadDir(outside)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("outside directory was modified: %v (%v)", files, err)
+	}
+}
+
+func TestConcurrentInitLeavesOneLiveCredential(t *testing.T) {
+	ctx := context.Background()
+	s, cfg := newInitService(t)
+	secondDB, err := store.Open(ctx, cfg.DatabasePath())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer secondDB.Close()
+	second, err := board.New(secondDB, cfg.Settings())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	errs := make(chan error, 2)
+	for _, service := range []*board.Service{s, second} {
+		wg.Go(func() {
+			errs <- initCommand(ctx, cfg, service, "/work/demo", nil, io.Discard, io.Discard)
+		})
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	tokens, err := s.Tokens(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tokens) != 2 || tokens[0].Revoked == tokens[1].Revoked {
+		t.Fatalf("expected one active and one superseded credential: %+v", tokens)
+	}
+	secret, err := resolveToken(cfg, func(string) string { return "" }, "/work/demo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Authenticate(ctx, board.Bearer(secret)); err != nil {
+		t.Fatalf("credential on disk is not live: %v", err)
 	}
 }
 

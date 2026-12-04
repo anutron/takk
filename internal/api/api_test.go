@@ -217,6 +217,43 @@ func TestReviewCredentialRevocation(t *testing.T) {
 	f.call(t, "POST", "/api/v1/human-sessions", 401, pending, origin)
 }
 
+func TestHostedDecideTicketRequiresSameHTTPSOrigin(t *testing.T) {
+	f := setup(t)
+	admin := bearer(f.admin)
+	f.call(t, "POST", "/api/v1/boards", 201, map[string]any{"name": "Hosted"}, admin)
+	f.call(t, "PUT", "/api/v1/boards/1/members/human", 204, map[string]any{"allowed": true}, admin)
+	type ticket struct {
+		Ticket string `json:"ticket"`
+	}
+	tk := decode[ticket](t, f.call(t, "POST", "/api/v1/human-tickets", 201,
+		map[string]any{"board_ids": []int64{1}}, bearer(f.human)).Body)
+	for _, tc := range []struct {
+		target, origin string
+		status         int
+	}{
+		{"http://boards.example/api/v1/human-sessions", "http://boards.example", 403},
+		{"https://boards.example/api/v1/human-sessions", "https://elsewhere.example", 403},
+		{"https://boards.example/api/v1/human-sessions", "https://boards.example", 201},
+	} {
+		payload, err := json.Marshal(tk)
+		if err != nil {
+			t.Fatal(err)
+		}
+		req := httptest.NewRequest("POST", tc.target, bytes.NewReader(payload))
+		req.Header.Set("Origin", tc.origin)
+		w := httptest.NewRecorder()
+		f.mux.ServeHTTP(w, req)
+		if w.Code != tc.status {
+			t.Fatalf("exchange for %s from %s: got %d, want %d", tc.target, tc.origin, w.Code, tc.status)
+		}
+		if tc.status == 201 {
+			if cookies := w.Result().Cookies(); len(cookies) != 1 || !cookies[0].Secure {
+				t.Fatal("hosted review cookie is not marked Secure")
+			}
+		}
+	}
+}
+
 func TestEventLongPollWakesAfterWrite(t *testing.T) {
 	f := setup(t)
 	agent := bearer(f.agent)

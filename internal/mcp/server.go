@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"time"
 
 	"github.com/anutron/takk/internal/board"
 	"github.com/anutron/takk/internal/brand"
@@ -39,7 +40,9 @@ func NewHandler(service *board.Service) http.Handler {
 	}, &auth.RequireBearerTokenOptions{AllowMissingExpiration: true})(http.NewCrossOriginProtection().Handler(stream))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		handler.ServeHTTP(w, r)
+		ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
+		defer cancel()
+		handler.ServeHTTP(w, r.WithContext(ctx))
 	})
 }
 

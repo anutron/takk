@@ -11,6 +11,21 @@ export const HTTP_TIMEOUT_MS = 2_000
 
 export type Connection = { base: string; token: string; boardId: number }
 
+export type PaneItem = {
+  id: number
+  kind: string
+  kind_version: number
+  subject: string
+  terminal: boolean
+  deferred_at?: string
+}
+
+export type PaneSnapshot = {
+  items: PaneItem[]
+  definitions?: { key: string; version: number; label: string }[]
+  next_id?: number
+}
+
 async function readText($: Engine, path: string): Promise<string | undefined> {
   try {
     const text = (await $.fs.read(path)).trim()
@@ -34,19 +49,13 @@ export async function findToken($: Engine): Promise<string | undefined> {
   const project = projectName(await $.session.cwd())
   if (!project) return undefined
   const dir = await $.env.get('TAKK_DATA_DIR')
+  if (dir) return readText($, `${dir}/tokens/${project}.token`)
   const home = await $.env.get('HOME')
-  const xdg = await $.env.get('XDG_CONFIG_HOME')
-  const roots = [
-    ...(dir ? [dir] : []),
-    ...(home ? [`${home}/Library/Application Support/takk`] : []),
-    ...(xdg ? [`${xdg}/takk`] : []),
-    ...(home ? [`${home}/.config/takk`] : []),
-  ]
-  for (const root of roots) {
-    const found = await readText($, `${root}/tokens/${project}.token`)
-    if (found) return found
-  }
-  return undefined
+  const { platform } = await $.session.info()
+  const root = platform === 'macos'
+    ? home && `${home}/Library/Application Support`
+    : (await $.env.get('XDG_CONFIG_HOME')) || (home && `${home}/.config`)
+  return root ? readText($, `${root}/takk/tokens/${project}.token`) : undefined
 }
 
 export async function request(
@@ -57,26 +66,37 @@ export async function request(
   path: string,
   body?: unknown,
 ): Promise<unknown> {
-  const response = await Promise.race([
-    $.http.fetch(`${base}/api/v1${path}`, {
-      method,
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
-    }),
-    $.clock.sleep(HTTP_TIMEOUT_MS).then(() => undefined),
-  ])
-  if (!response?.ok) throw new Error(`board unreachable (${response?.status ?? 'timeout'})`)
+  const response = await $.http.fetch(`${base}/api/v1${path}`, {
+    method,
+    headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
+    timeoutMs: HTTP_TIMEOUT_MS,
+    redirect: 'manual',
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+  })
+  if (!response.ok) throw new Error(`board unreachable (${response.status})`)
   return response.text ? JSON.parse(response.text) : {}
 }
 
-export async function connect($: Engine, cached: Connection | undefined): Promise<Connection> {
-  if (cached) return cached
+export async function connect($: Engine): Promise<Connection> {
   const token = await findToken($)
   if (!token) throw new Error('no board credential')
   const base = await baseUrl($)
   const board = (await request($, base, token, 'POST', '/boards/resolve', {})) as { id?: unknown }
   if (typeof board.id !== 'number') throw new Error('board did not resolve')
   return { base, token, boardId: board.id }
+}
+
+export async function paneSnapshot($: Engine): Promise<PaneSnapshot> {
+  const conn = await connect($)
+  return await request($, conn.base, conn.token, 'GET',
+    `/boards/${conn.boardId}/items?include_closed=true&include_deferred=true&include_definitions=true&limit=100`) as PaneSnapshot
+}
+
+export async function setWakeClaim($: Engine, conn: Connection, claim: string, ids: number[], release: boolean): Promise<boolean> {
+  const result = await request($, conn.base, conn.token, 'POST', '/inbox/wake-claim', {
+    board_id: conn.boardId, notice_ids: ids, claim, release,
+  }) as { changed?: number }
+  return typeof result.changed === 'number' && result.changed > 0
 }
 
 /** Counts and pending notices. Throws when the board cannot be reached. */
@@ -89,17 +109,14 @@ export async function pollBoard($: Engine, conn: Connection): Promise<Poll> {
   }
   const open = items.counts?.open
   if (typeof open !== 'number' || !Array.isArray(inbox.notices)) throw new Error('unexpected board response')
-  const notices = inbox.notices.flatMap(n => (typeof (n as { id?: unknown })?.id === 'number' ? [{ id: (n as { id: number }).id }] : []))
+  const notices = inbox.notices.flatMap(n => typeof n?.id === 'number' ? [{ id: n.id, claimed: n.wake_claimed === true }] : [])
   return { counts: { open }, notices }
 }
 
 export async function healthy($: Engine): Promise<boolean> {
   try {
-    const response = await Promise.race([
-      $.http.fetch(`${await baseUrl($)}/healthz`),
-      $.clock.sleep(HTTP_TIMEOUT_MS).then(() => undefined),
-    ])
-    return response !== undefined && response.status < 500
+    const response = await $.http.fetch(`${await baseUrl($)}/healthz`, { timeoutMs: HTTP_TIMEOUT_MS, redirect: 'manual' })
+    return response.status === 204
   } catch {
     return false
   }

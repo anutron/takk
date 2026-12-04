@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"flag"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 	"github.com/anutron/takk/internal/board"
 	"github.com/anutron/takk/internal/brand"
 	"github.com/anutron/takk/internal/config"
+	"golang.org/x/sys/unix"
 )
 
 var unsafeIdentifier = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
@@ -88,8 +90,57 @@ func initCommand(ctx context.Context, cfg config.Config, s *board.Service, cwd s
 	if name == "" || unsafeIdentifier.MatchString(name) || len(name) > 100 {
 		return errors.New("provide a project name of letters, digits, hyphens and underscores with -project")
 	}
-	p := board.Principal{ID: "agent-" + name, Role: board.Agent, Project: name, Session: *session,
+	if *session == "" || unsafeIdentifier.MatchString(*session) || len(*session) > 100 {
+		return errors.New("provide a session name of letters, digits, hyphens and underscores with -session")
+	}
+	id, sessionKey, file := "agent-"+name, *session, name
+	if *session != "default" {
+		file += "." + *session
+		sessionKey = name + "/" + *session
+		id = fmt.Sprintf("session-agent-%x", sha256.Sum256([]byte(sessionKey)))
+	}
+	p := board.Principal{ID: id, Role: board.Agent, Project: name, Session: sessionKey,
 		Grants: board.GrantRead | board.GrantPost | board.GrantUpdate | board.GrantRespond | board.GrantInbox}
+	path := tokenFilePath(cfg, file)
+	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
+		return err
+	}
+	root, err := os.OpenRoot(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	if err := root.MkdirAll("tokens", 0o700); err != nil {
+		return err
+	}
+	tokenDir, err := root.OpenRoot("tokens")
+	if err != nil {
+		return err
+	}
+	defer tokenDir.Close()
+	info, err := tokenDir.Stat(".")
+	if err != nil {
+		return err
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return errors.New("token directory must be private to the current user")
+	}
+	filename := filepath.Base(path)
+	// Serialize the database and file changes across concurrent CLI invocations.
+	lock, err := tokenDir.Open(".")
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	for {
+		err = unix.Flock(int(lock.Fd()), unix.LOCK_EX)
+		if !errors.Is(err, unix.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		return err
+	}
 	earlier, err := s.Tokens(ctx)
 	if err != nil {
 		return err
@@ -98,8 +149,7 @@ func initCommand(ctx context.Context, cfg config.Config, s *board.Service, cwd s
 	if err != nil {
 		return err
 	}
-	path := tokenFilePath(cfg, name)
-	if err := writePrivateFile(path, issued.Secret+"\n"); err != nil {
+	if err := writePrivateFile(tokenDir, filename, ".token-"+issued.ID, issued.Secret+"\n"); err != nil {
 		_ = s.RevokeToken(ctx, issued.ID)
 		return err
 	}
@@ -116,15 +166,12 @@ func initCommand(ctx context.Context, cfg config.Config, s *board.Service, cwd s
 }
 
 // writePrivateFile replaces path atomically with a user-only file.
-func writePrivateFile(path, content string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return err
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".token-*")
+func writePrivateFile(dir *os.Root, path, temp, content string) error {
+	tmp, err := dir.OpenFile(temp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return err
 	}
-	defer os.Remove(tmp.Name())
+	defer dir.Remove(temp)
 	if err := tmp.Chmod(0o600); err != nil {
 		tmp.Close()
 		return err
@@ -136,5 +183,5 @@ func writePrivateFile(path, content string) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	return dir.Rename(temp, path)
 }

@@ -7,9 +7,7 @@ export const WAKE_HINT =
 
 export const POLL_MS = 5_000
 export const MAX_BACKOFF_MS = 60_000
-export const MAX_WOKEN = 200
-
-export type Notice = { id: number }
+export type Notice = { id: number; claimed?: boolean }
 export type Counts = { open: number }
 export type Poll = { counts: Counts; notices: Notice[] }
 
@@ -25,9 +23,9 @@ export interface WakeEnv {
   now(): number
   /** Persist the status for the band. */
   publish(status: { open: number; answered: number; isOffline: boolean }): Promise<void>
-  /** Read and write the notice IDs already woken for. */
-  loadWoken(): Promise<number[]>
-  saveWoken(ids: number[]): Promise<void>
+  /** Reserve a wake without acknowledging the notice. */
+  claim(ids: number[]): Promise<boolean>
+  release(ids: number[]): Promise<void>
 }
 
 export function backoffMs(failures: number): number {
@@ -70,35 +68,37 @@ export class Waker {
     } catch {
       this.failures += 1
       this.notBefore = this.env.now() + backoffMs(this.failures)
-      if (!this.fenced) await this.env.publish({ ...this.last, isOffline: true })
+      if (await this.current()) await this.env.publish({ ...this.last, isOffline: true })
       return
     }
     this.failures = 0
     this.notBefore = 0
-    if (this.fenced) return
+    if (!(await this.current())) return
     this.last = { open: polled.counts.open, answered: polled.notices.length }
     await this.env.publish({ ...this.last, isOffline: false })
 
-    const woken = await this.env.loadWoken()
-    if (this.fenced) return
-    const fresh = polled.notices.filter(n => !woken.includes(n.id))
+    const fresh = polled.notices.filter(n => !n.claimed).map(n => n.id)
     if (fresh.length === 0) return
-    if (!(await this.env.isIdle()) || this.fenced) return
-    if (!(await this.env.isCurrent())) {
-      this.fenced = true
-      return
-    }
+    if (!(await this.env.isIdle()) || !(await this.current())) return
     // Record the attempt before submitting: an uncertain outcome is never
     // retried, and the notice stays in the inbox for the next pull.
-    const next = [...woken, ...fresh.map(n => n.id)].slice(-MAX_WOKEN)
-    await this.env.saveWoken(next)
-    if (this.fenced) return
+    if (!(await this.env.claim(fresh))) return
+    if (!(await this.current()) || !(await this.env.isIdle()) || !(await this.current())) {
+      await this.env.release(fresh)
+      return
+    }
+    if (!(await this.current())) return
     try {
       // A refusal means nothing entered, so the notice may wake again later.
-      if (!(await this.env.submit(WAKE_HINT))) await this.env.saveWoken(woken)
+      if (!(await this.env.submit(WAKE_HINT))) await this.env.release(fresh)
     } catch {
       // Unknown result: do not resubmit.
     }
+  }
+
+  private async current(): Promise<boolean> {
+    if (!this.fenced && !(await this.env.isCurrent())) this.fenced = true
+    return !this.fenced
   }
 }
 

@@ -233,9 +233,10 @@ type ReceiptRef struct {
 }
 
 type Notice struct {
-	ID       int64        `json:"id"`
-	BoardID  int64        `json:"board_id"`
-	Summary  string       `json:"summary"`
-	Feedback []ReceiptRef `json:"feedback"`
-	At       time.Time    `json:"at"`
+	ID          int64        `json:"id"`
+	BoardID     int64        `json:"board_id"`
+	Summary     string       `json:"summary"`
+	Feedback    []ReceiptRef `json:"feedback"`
+	At          time.Time    `json:"at"`
+	WakeClaimed bool         `json:"wake_claimed,omitempty"`
 }

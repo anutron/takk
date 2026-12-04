@@ -146,9 +146,13 @@ func TestRecoveryAndReplay(t *testing.T) {
 	fyi := must(s.Post(ctx, agent, i.BoardID, board.PostInput{Kind: "fyi", Subject: "FYI"}))
 	cursor := must(s.List(ctx, agent, i.BoardID, board.ListFilter{})).Cursor
 	comment := board.Response{ActionID: "comment", Action: "comment", ItemID: i.ID, ExpectedRevision: i.Revision, Note: "Feedback"}
+	secondComment := comment
+	secondComment.ActionID = "comment-two"
+	secondComment.Note = "Follow-up"
 	dismiss := board.Response{ActionID: "dismiss", Action: "dismiss", ItemID: fyi.ID, ExpectedRevision: fyi.Revision}
-	batch := must(s.Respond(ctx, admin, i.BoardID, []board.Response{comment, dismiss}))
-	if batch[0].Receipt == nil || batch[0].Receipt.Item.Revision != i.Revision || batch[1].Receipt == nil {
+	batch := must(s.Respond(ctx, admin, i.BoardID, []board.Response{comment, secondComment, dismiss}))
+	if batch[0].Receipt == nil || batch[0].Receipt.Item.Revision != i.Revision ||
+		batch[1].Receipt == nil || batch[2].Receipt == nil || !batch[2].Receipt.Item.Terminal {
 		t.Fatalf("batch: %+v", batch)
 	}
 	stale := board.Response{ActionID: "stale", Action: "answer", ItemID: i.ID, ExpectedRevision: i.Revision + 1, Choice: "text"}
@@ -172,8 +176,25 @@ func TestRecoveryAndReplay(t *testing.T) {
 		t.Fatal("replay changed event ID")
 	}
 	notices := must(s.Inbox(ctx, agent, i.BoardID, 20))
-	if len(notices) != 2 || len(notices[0].Feedback) != 1 || notices[0].Feedback[0].ActionID != "comment" {
+	if len(notices) != 2 || len(notices[0].Feedback) != 2 || notices[0].Feedback[0].ActionID != "comment" ||
+		notices[0].Feedback[1].ActionID != "comment-two" {
 		t.Fatalf("notices: %+v", notices)
+	}
+	claimID := []int64{notices[1].ID}
+	var claims sync.WaitGroup
+	claimed := make(chan int, 2)
+	for _, claim := range []string{"first", "second"} {
+		claims.Go(func() { claimed <- must(s.SetWakeClaim(ctx, agent, i.BoardID, claimID, claim, false)) })
+	}
+	claims.Wait()
+	if total := <-claimed + <-claimed; total != 1 {
+		t.Fatalf("wake claim won %d times, want exactly one", total)
+	}
+	reopened := must(store.Open(ctx, path))
+	defer reopened.Close()
+	s = must(board.New(reopened, board.Settings{Mode: board.ProjectMode, Namespace: "test", AllowOverride: true}))
+	if n := must(s.SetWakeClaim(ctx, agent, i.BoardID, claimID, "other", true)); n != 0 {
+		t.Fatal("a different attempt released the claim")
 	}
 	if _, err := s.Acknowledge(ctx, agent, i.BoardID, []int64{notices[0].ID}); err != nil {
 		t.Fatal(err)
@@ -185,7 +206,10 @@ func TestRecoveryAndReplay(t *testing.T) {
 	if page := must(s.Events(ctx, agent, i.BoardID, cursor, 20)); !page.Resnapshot {
 		t.Fatalf("expected retention gap: %+v", page)
 	}
-	if rest := must(s.Inbox(ctx, agent, i.BoardID, 20)); len(rest) != 1 || rest[0].ID != notices[1].ID {
+	if rest := must(s.Inbox(ctx, agent, i.BoardID, 20)); len(rest) != 1 || rest[0].ID != notices[1].ID || !rest[0].WakeClaimed {
 		t.Fatalf("inbox: %+v", rest)
+	}
+	if n := must(s.SetWakeClaim(ctx, agent, i.BoardID, claimID, "later", false)); n != 0 {
+		t.Fatal("a repeated wake claim succeeded after reopening the database")
 	}
 }

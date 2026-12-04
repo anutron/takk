@@ -166,4 +166,6 @@ CREATE TABLE human_sessions (
 	board_ids TEXT NOT NULL,
 	csrf TEXT
 );
+`, `
+ALTER TABLE notice_recipients ADD COLUMN wake_claim TEXT;
 `}

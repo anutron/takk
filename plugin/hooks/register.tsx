@@ -8,22 +8,19 @@
 import { atom, read, update } from 'claude-code'
 import type { Hook, Register } from 'claude-code'
 import type { Status } from '../types'
-import { connect, healthy, pollBoard, type Connection } from './connect'
+import { connect, healthy, paneSnapshot, pollBoard, setWakeClaim, type Connection, type PaneSnapshot } from './connect'
 import { POLL_MS, Waker, type WakeEnv } from './wake'
 
 type Engine = Parameters<Hook<'session.start'>>[0]
 
 const status = atom({ plugin: 'takk', key: 'status' } as const, null)
-const woken = atom({ plugin: 'takk', key: 'woken' } as const, [])
 const owner = atom({ plugin: 'takk', key: 'boot' } as const, '')
 
 /** Everything one load keeps; a hot reload makes a fresh one. */
 type Mod = {
   readonly boot: string
-  isBusy: boolean
-  /** Tool calls in flight. A permission dialog holds one open. */
-  calls: number
-  conn: Connection | undefined
+  humanPrompts: number
+  pane: { view: 'Open' | 'Deferred' | 'History'; snapshot: PaneSnapshot } | undefined
   waker: Waker | undefined
   timer: { cancel(): void } | undefined
   isSpawning: boolean
@@ -32,9 +29,8 @@ type Mod = {
 function newMod(): Mod {
   return {
     boot: Math.random().toString(36).slice(2, 10) + Math.random().toString(36).slice(2, 6),
-    isBusy: false,
-    calls: 0,
-    conn: undefined,
+    humanPrompts: 0,
+    pane: undefined,
     waker: undefined,
     timer: undefined,
     isSpawning: false,
@@ -42,21 +38,17 @@ function newMod(): Mod {
 }
 
 function envFor($: Engine, m: Mod): WakeEnv {
+  let conn: Connection | undefined
   return {
     poll: async () => {
-      try {
-        m.conn = await connect($, m.conn)
-        return await pollBoard($, m.conn)
-      } catch (error) {
-        // Resolve again next time: the credential or board may have changed.
-        m.conn = undefined
-        throw error
-      }
+      conn = await connect($)
+      return pollBoard($, conn)
     },
     isIdle: async () => {
-      if (m.isBusy || m.calls > 0) return false
+      if (m.humanPrompts > 0 || (await $.session.info()).state?.status !== 'idle') return false
+      if (!(await $.session.surfaces()).includes('terminal')) return false
       const box = await $.prompt.read()
-      return box.text === ''
+      return box.text === '' && m.humanPrompts === 0 && (await $.session.info()).state?.status === 'idle'
     },
     submit: async text => {
       const result = await $.prompt.submit({ text })
@@ -67,9 +59,9 @@ function envFor($: Engine, m: Mod): WakeEnv {
     publish: async s => {
       await update($, status, () => s satisfies Status)
     },
-    loadWoken: async () => (await read($, woken)) ?? [],
-    saveWoken: async ids => {
-      await update($, woken, () => ids)
+    claim: async ids => conn !== undefined && await setWakeClaim($, conn, m.boot, ids, false),
+    release: async ids => {
+      if (conn) await setWakeClaim($, conn, m.boot, ids, true)
     },
   }
 }
@@ -83,10 +75,10 @@ async function safe(work: () => Promise<unknown>): Promise<void> {
 }
 
 async function start($: Engine, m: Mod): Promise<void> {
+  stop(m)
   await update($, owner, () => m.boot)
   if ((await $.env.get('TAKK_AUTOSTART')) === '1') await safe(() => startService($, m))
   m.waker = new Waker(envFor($, m))
-  m.timer?.cancel()
   const waker = m.waker
   m.timer = $.clock.every(POLL_MS, () => {
     void safe(() => waker.tick())
@@ -94,6 +86,11 @@ async function start($: Engine, m: Mod): Promise<void> {
   $.clock.after(0, () => {
     void safe(() => waker.tick())
   })
+}
+
+function stop(m: Mod): void {
+  m.waker?.fence()
+  m.timer?.cancel()
 }
 
 /** Starts the service for this session's life when nothing answers. */
@@ -118,46 +115,81 @@ async function startService($: Engine, m: Mod): Promise<string> {
 async function boardCommand($: Engine, m: Mod, args: string): Promise<string> {
   const word = args.trim().split(/\s+/)[0] ?? ''
   if (word === 'start') return startService($, m)
-  const s = await read($, status)
-  if (!s) return 'No board status yet. Run takk init in this project, then reload.'
-  const line = `${s.open} open, ${s.answered} answered${s.isOffline ? ' (board unreachable, showing the last counts)' : ''}`
-  return s.answered > 0 ? `${line}. Ask me to check the board for answers.` : line
+  if (word === 'status') {
+    const s = await read($, status)
+    if (!s) return 'No board status yet. Run takk init in this project, then reload.'
+    return `${s.open} open, ${s.answered} answered${s.isOffline ? ' (board unreachable, showing the last counts)' : ''}`
+  }
+  const view = word === 'deferred' ? 'Deferred' : word === 'history' ? 'History' : 'Open'
+  try {
+    m.pane = { view, snapshot: await paneSnapshot($) }
+    const result = await $.ui.open({ id: 'board', title: 'Board', rows: 9, closeOnEscape: true })
+    $.ui.invalidate('ui.render')
+    return result.isPlaced ? '' : 'The board pane is unavailable on this surface.'
+  } catch {
+    return 'Could not load the board. Check the service and your credential.'
+  }
+}
+
+function itemView(item: PaneSnapshot['items'][number]): 'Open' | 'Deferred' | 'History' {
+  return item.terminal ? 'History' : item.deferred_at ? 'Deferred' : 'Open'
+}
+
+function displayText(text: string): string {
+  return text.replace(/[\x00-\x1f\x7f-\x9f]/g, ' ')
 }
 
 export const register: Register = on => {
   const m = newMod()
 
   on('session.start', async ($, e, next) => {
-    await safe(() => $.command.register({ name: 'board', description: 'Show board counts, or start the board service' }))
+    await safe(() => $.command.register({ name: 'board', description: 'Show open, deferred or history items, status, or start the board service' }))
     await safe(() => start($, m))
     return next(e)
   })
 
-  on('turn.start', ($, e, next) => {
-    if (e.agentId === undefined) m.isBusy = true
+  on('session.end', ($, e, next) => {
+    stop(m)
     return next(e)
   })
 
-  on('turn.complete', async ($, e, next) => {
-    if (e.agentId === undefined) {
-      m.isBusy = false
-      m.calls = 0
+  on('session.state', ($, e, next) => {
+    if (e.status === 'idle') {
       const waker = m.waker
       if (waker) $.clock.after(0, () => void safe(() => waker.tick()))
     }
     return next(e)
   })
 
-  on('tool.call', async ($, e, next) => {
-    m.calls += 1
+  on('prompt.submit', async ($, e, next) => {
+    if (!next.origin.isByPerson) return next(e)
+    m.humanPrompts += 1
     try {
       return await next(e)
     } finally {
-      m.calls = Math.max(0, m.calls - 1)
+      m.humanPrompts -= 1
     }
   }).catch(($, e, next) => next(e))
 
   on('command.run', { command: 'board' }, async ($, e) => ({ text: await boardCommand($, m, e.args) }))
+
+  on('ui.render', { component: 'Pane', requestId: 'board' }, ($, e, next) => {
+    const pane = m.pane
+    if (!pane) return next(e)
+    const { Box, Text } = $.ui.resolve(e)
+    const entries = pane.snapshot.items.filter(item => itemView(item) === pane.view)
+    const labels = new Map(pane.snapshot.definitions?.map(kind => [`${kind.key}/${kind.version}`, kind.label]))
+    return (
+      <Box flexDirection="column">
+        <Text bold>{pane.view}</Text>
+        {entries.map(item => (
+          <Text key={String(item.id)} wrap="truncate-end">#{item.id} {displayText(labels.get(`${item.kind}/${item.kind_version}`) ?? item.kind)} · {displayText(item.subject)}</Text>
+        ))}
+        {entries.length === 0 ? <Text dimColor>No items in this view.</Text> : null}
+        {pane.snapshot.next_id ? <Text dimColor>Showing the first 100 board items. Use Decide for the full list.</Text> : null}
+      </Box>
+    )
+  })
 
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const s = await read($, status)

@@ -21,6 +21,8 @@ type Config struct {
 	Board          Ownership `toml:"board"`
 	Kinds          []string  `toml:"kinds"`
 	EventRetention int       `toml:"event_retention"`
+	TLSCertFile    string    `toml:"tls_cert_file"`
+	TLSKeyFile     string    `toml:"tls_key_file"`
 }
 
 type Ownership struct {
@@ -72,8 +74,8 @@ func Load() (Config, error) {
 			return Config{}, errors.New("invalid port override")
 		}
 	}
-	if cfg.Listen != "127.0.0.1" {
-		return Config{}, errors.New("listen address must be 127.0.0.1")
+	if err := cfg.ValidateListener(); err != nil {
+		return Config{}, err
 	}
 	if cfg.Port < 1 || cfg.Port > 65535 {
 		return Config{}, errors.New("port must be between 1 and 65535")
@@ -82,6 +84,19 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	return cfg, nil
+}
+
+func (c Config) ValidateListener() error {
+	if net.ParseIP(c.Listen) == nil {
+		return errors.New("listen address must be an IP address")
+	}
+	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
+		return errors.New("configure both tls_cert_file and tls_key_file")
+	}
+	if c.Listen != "127.0.0.1" && c.TLSCertFile == "" {
+		return errors.New("a listener other than 127.0.0.1 requires TLS")
+	}
+	return nil
 }
 
 func (c Config) Address() string      { return net.JoinHostPort(c.Listen, strconv.Itoa(c.Port)) }
