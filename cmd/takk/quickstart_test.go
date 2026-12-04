@@ -114,9 +114,17 @@ func TestOfferClaude(t *testing.T) {
 	marker := filepath.Join(home, "commands")
 	t.Setenv("CLAUDE_MARKER", marker)
 	const install = "plugin install takk --marketplace argus-foundry/takk --scope user"
+	checkout := filepath.Join(home, "checkout")
+	manifestDir := filepath.Join(checkout, "plugin", ".claude-plugin")
+	if err := os.MkdirAll(manifestDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(manifestDir, "plugin.json"), []byte("{}"), 0600); err != nil {
+		t.Fatal(err)
+	}
 	run := func(install bool) string {
 		var out bytes.Buffer
-		offerClaude(t.Context(), cfg, "/demo/checkout", "/demo/checkout/bin", install, &out)
+		offerClaude(t.Context(), cfg, checkout, filepath.Join(checkout, "bin"), install, &out)
 		return out.String()
 	}
 	if got := run(false); !strings.Contains(got, "Claude Code CLI unavailable") {
