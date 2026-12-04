@@ -151,7 +151,7 @@ func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a access, board
 	}
 	if i.AuthorPrincipal == onboardingPrincipal && a.ID != onboardingPrincipal {
 		switch response.Action {
-		case "done":
+		case "start", "done", "dropped":
 			return reject(out, ErrForbidden)
 		case "answer":
 			if err := validateSetupAnswer(i, response); err != nil {

@@ -179,4 +179,7 @@ CREATE TABLE onboarding (
 -- Add GrantCreateBoard (32) to the original default CLI agent grants (143).
 UPDATE principals SET grants = grants | 32
 WHERE role='agent' AND grants=143 AND (id=('agent-' || project) OR id GLOB 'session-agent-*');
+`, `
+ALTER TABLE onboarding ADD COLUMN domain_todos TEXT;
+UPDATE boards SET kinds='["decision","action","fyi","todo"]' WHERE mode='onboarding';
 `}

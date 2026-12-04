@@ -23,6 +23,7 @@ import (
 type setupEnvironment struct {
 	home           func() (string, error)
 	resolverDir    string
+	findPuma       func() error
 	client         *http.Client
 	installService func(config.Config) error
 }
@@ -99,8 +100,6 @@ func advanceOnboarding(ctx context.Context, service *board.Service, cfg *config.
 			return err
 		}
 		return service.SetSettings(next.Settings())
-	}, func() (string, error) {
-		return env.configurePuma(cfg.Port)
 	})
 	if err != nil {
 		return err
@@ -111,7 +110,14 @@ func advanceOnboarding(ctx context.Context, service *board.Service, cfg *config.
 			return fmt.Errorf("could not start login service installation: %w", err)
 		}
 	}
-	if !pending || time.Now().Before(*probeAfter) {
+	if !pending {
+		return nil
+	}
+	ready, err := service.ReconcileSetupDomain(ctx, func() error { return env.configurePuma(cfg.Port) }, env.pumaCommands)
+	if err != nil {
+		return err
+	}
+	if !ready || time.Now().Before(*probeAfter) {
 		return nil
 	}
 	*probeAfter = time.Now().Add(3 * time.Second)
@@ -128,7 +134,7 @@ func advanceOnboarding(ctx context.Context, service *board.Service, cfg *config.
 		return nil
 	}
 	next.Setup.DomainOrigin = preferences.DomainURL
-	if err := service.ConfirmSetupDomain(ctx, func() error { return saveSetupConfig(next) }); err != nil {
+	if err := service.ConfirmSetupDomain(ctx, preferences.DomainURL, func() error { return saveSetupConfig(next) }); err != nil {
 		return err
 	}
 	*cfg = next

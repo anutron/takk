@@ -8,9 +8,19 @@ async function walk(browser, fixture, phone) {
     viewport: phone ? { width: 390, height: 844 } : { width: 1280, height: 950 },
     isMobile: phone, hasTouch: phone, reducedMotion: 'reduce',
   });
+  page.on('pageerror', error => console.error(error));
   page.setDefaultTimeout(8000);
   await page.goto(fixture.launch);
   const seen = heading => page.getByRole('heading', { name: heading, exact: true }).waitFor();
+  const card = heading => page.getByRole('heading', { name: heading, exact: true }).locator('xpath=ancestor::section[1]');
+  const openTab = async name => {
+    const tab = page.getByRole('tab', { name });
+    for (let i = 0; i < 10; i++) {
+      await tab.click();
+      if (await tab.getAttribute('aria-selected') === 'true') return;
+    }
+    assert.fail(`Could not select ${name}`);
+  };
   const shot = async (name, heading) => {
     if (fixture.screenshots) {
       fs.mkdirSync(fixture.screenshots, { recursive: true });
@@ -55,15 +65,52 @@ async function walk(browser, fixture, phone) {
   await matchesConfig(phone ? /^ *address = "localhost"/m : /^ *address = "domain"/m);
   await seen('Which board should agents post to?');
   if (!phone) {
-    await page.getByRole('tab', { name: /^Actions/ }).click();
-    await seen('Set up your board address');
-    await page.getByText('sudo puma-dev -setup -d test:board', { exact: false }).first().waitFor();
-    await page.getByText('puma-dev -install -d test:board', { exact: false }).first().waitFor();
+    const install = 'Install puma-dev';
+    const resolver = 'Let puma-dev answer for .board';
+    const restart = 'Restart puma-dev with .board added';
+    await openTab(/^Todos, 3 open/);
+    for (const [title, command] of [
+      [install, 'brew install puma-dev'],
+      [resolver, 'sudo puma-dev -setup -d test:board'],
+      [restart, 'puma-dev -install -d test:board'],
+    ]) {
+      await seen(title);
+      assert.equal(await card(title).locator('pre').textContent(), command);
+      await card(title).getByRole('button', { name: /^Copy step for Todo/ }).waitFor();
+    }
+    if (fixture.screenshots) {
+      const viewport = page.viewportSize();
+      await page.setViewportSize({ ...viewport, height: 1240 });
+      await shot('puma-todos', install);
+      await page.setViewportSize(viewport);
+    }
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await card(resolver).getByRole('button', { name: /^Copy step for Todo/ }).click();
+    await card(resolver).getByText('Copied', { exact: true }).waitFor();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), 'sudo puma-dev -setup -d test:board');
     assert.equal(fs.readFileSync(fixture.mapping, 'utf8').trim(), String(fixture.port));
+    const stillLocal = () => assert.doesNotMatch(fs.readFileSync(fixture.config, 'utf8'), /^ *domain_origin = "https:/m);
     fs.writeFileSync(fixture.healthy, '');
-    await page.getByRole('heading', { name: 'Set up your board address' }).waitFor({ state: 'hidden' });
+    fs.writeFileSync(fixture.resolver, '');
+    await page.getByRole('tab', { name: /^Todos, 2 open/ }).waitFor();
+    await seen(install);
+    await seen(restart);
+    stillLocal();
+    fs.unlinkSync(fixture.healthy);
+    fs.writeFileSync(fixture.binary, '#!/bin/sh\nexit 99\n', { mode: 0o700 });
+    await page.getByRole('tab', { name: /^Todos, 1 open/ }).waitFor();
+    await seen(restart);
+    fs.writeFileSync(fixture.plist, fs.readFileSync(fixture.plist, 'utf8').replace('>test<', '>test:board<'));
+    await page.getByRole('tab', { name: /^Todos, 0 open/ }).waitFor();
+    stillLocal();
+    fs.writeFileSync(fixture.healthy, '');
     await matchesConfig(/^ *domain_origin = "https:\/\/[^"]+"/m);
-    await page.getByRole('tab', { name: /^Decisions/ }).click();
+    await openTab(/^FYIs, 1 open/);
+    await seen('Your board now lives at https://takk.board');
+    await card('Your board now lives at https://takk.board').getByRole('button', { name: 'Dismiss', exact: true }).click();
+    await page.locator('#submit').click();
+    await page.getByRole('tab', { name: /^FYIs, 0 open/ }).waitFor();
+    await openTab(/^Decisions/);
   }
   await choose('Per session');
   await matchesConfig(/^ *mode = "session"/m);

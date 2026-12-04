@@ -258,6 +258,11 @@ func presets(key string) (Kind, bool) {
 
 func (s *Service) loadKind(ctx context.Context, tx *sql.Tx, key string, version int) (Kind, error) {
 	if k, ok := presets(key); ok {
+		if key == "todo" && version == 2 {
+			k.Version = 2
+			k.Fields = append(k.Fields, Field{Key: "command", Label: "Command", Type: FieldText, MaxBytes: 16384})
+			return k, nil
+		}
 		if version == 0 || version == 1 {
 			return k, nil
 		}
@@ -304,10 +309,18 @@ func (s *Service) PublishKind(ctx context.Context, cred Credential, k Kind) (Kin
 	})
 }
 
-func (s *Service) kindCatalog(ctx context.Context, tx *sql.Tx, keys []string) ([]Kind, error) {
+func (s *Service) kindForBoard(ctx context.Context, tx *sql.Tx, mode OwnershipMode, key string) (Kind, error) {
+	version := 0
+	if mode == onboardingMode && key == "todo" {
+		version = 2
+	}
+	return s.loadKind(ctx, tx, key, version)
+}
+
+func (s *Service) kindCatalog(ctx context.Context, tx *sql.Tx, mode OwnershipMode, keys []string) ([]Kind, error) {
 	kinds := make([]Kind, 0, len(keys))
 	for _, key := range keys {
-		k, err := s.loadKind(ctx, tx, key, 0)
+		k, err := s.kindForBoard(ctx, tx, mode, key)
 		if err != nil {
 			return nil, err
 		}
@@ -335,7 +348,7 @@ func (s *Service) Kinds(ctx context.Context, cred Credential, boardID int64) ([]
 		if err != nil {
 			return nil, err
 		}
-		return s.kindCatalog(ctx, tx, keys)
+		return s.kindCatalog(ctx, tx, b.Mode, keys)
 	})
 }
 
