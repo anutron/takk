@@ -19,9 +19,13 @@ installs the same service.
 If you choose **Sexy domain**, follow the setup cards’ puma-dev commands on
 macOS. When the HTTPS address is ready, the completion FYI links to
 [https://takk.board](https://takk.board). It opens Decide, and fresh review
-links also use that address. Follow the last card’s example prompt to make
-your first post. If Claude was open before the CLI was installed and the
-tools are missing, use `/reload-plugins`.
+links also use that address. Your localhost review session is scoped to its
+hostname. For your first review on the new address, run
+`takk quickstart --no-demo --no-browser` from your project and open the printed
+link. From a checkout, use `./quickstart.sh --no-demo --no-browser`.
+
+Follow the last card’s example prompt to make your first post. If Claude was
+open before the CLI was installed and the tools are missing, use `/reload-plugins`.
 
 ## From a checkout
 

@@ -324,7 +324,7 @@ func lifecycleCommand(ctx context.Context, name string, args []string, out, errO
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(out, "Server is running at %s\n", record.Origin)
+		_, err = fmt.Fprintf(out, "Server is running at %s\n%s\n", record.Origin, reviewLinkHelp(dir))
 		return err
 	}
 
@@ -376,7 +376,7 @@ func reportServer(ctx context.Context, dir string, agent *service.Agent, out io.
 	if record.Launchd {
 		manager = "launchd"
 	}
-	_, err = fmt.Fprintf(out, "Server is running at %s (PID %d, %s).\n", record.Origin, record.PID, manager)
+	_, err = fmt.Fprintf(out, "Server is running at %s (PID %d, %s).\n%s\n", record.Origin, record.PID, manager, reviewLinkHelp(dir))
 	return err
 }
 

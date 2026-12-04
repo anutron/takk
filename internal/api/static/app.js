@@ -16,6 +16,7 @@
   }
   const initialLaunch=readLaunch(true);
   const $=id=>document.getElementById(id),L=globalThis.BoardDecisions,T=globalThis.DecideAPI;
+  const {examplePrompt,reviewCommand,localHost,domainHost}=document.body.dataset;
   const storage={read(key){try{return JSON.parse(localStorage.getItem(key));}catch{return null;}},save(key,value){try{localStorage.setItem(key,JSON.stringify(value));}catch{if(!finished)$('summary').textContent='Draft storage unavailable. Copy responses before leaving.';}}};
   const principalKey='review.principal';
   let principal='';
@@ -59,8 +60,17 @@
   }
   function recoveryText(r){const d=r.draft;return [labelFor(r.role),`#${r.item.id} ${r.item.subject}`,d.note,...anns(r).map(a=>`${a.type}: ${a.quote}\n${a.comment||''}`),d.stale?.note!==d.note?d.stale?.note:'',...(d.stale?.annotations||[]).map(a=>`${a.type}: ${a.quote}\n${a.comment||''}`)].filter(Boolean).join('\n\n');}
   async function copyText(text){
-    try{await navigator.clipboard.writeText(text);}
-    catch{if(!finished){const fallback=$('copy-fallback');fallback.hidden=false;fallback.value=text;fallback.select();}}
+    try{await navigator.clipboard.writeText(text);return true;}
+    catch{if(!finished){const fallback=$('copy-fallback');fallback.hidden=false;fallback.value=text;fallback.select();}return false;}
+  }
+  function copyableStep(text,label,copyLabel){
+    const step=el('div','command'),pre=el('pre','',text);
+    pre.tabIndex=0;pre.setAttribute('aria-label',label);
+    const copy=button('Copy',async()=>{
+      if(await copyText(text)){copy.textContent='Copied';setTimeout(()=>{copy.textContent='Copy';},1500);}
+    });
+    copy.setAttribute('aria-label',copyLabel);copy.dataset.tip=copyLabel;copy.dataset.keys='C';
+    step.append(el('p','subtle',label),pre,copy);return step;
   }
   function renderRecovery(main){
     for(const r of Object.values(records).filter(r=>r.recovery&&!r.elsewhere)){
@@ -226,6 +236,9 @@
       const link=el('a','btn',returnLabel);link.href=url.href;return link;
     }catch{return null;}
   }
+  function localReviewInstructions(target){
+    target.append('From your project, run ',el('code','',reviewCommand),' and open the one-use link it prints. For a checkout install, use ',el('code','','./quickstart.sh --no-demo --no-browser'),'.');
+  }
   function expire(){
     if(finished)return;
     expired=true;session=null;stopWatching();$('updates').hidden=true;
@@ -234,8 +247,12 @@
       r.closed=true;r.unavailable=true;delete r.elsewhere;
     }
     rows=[];historyItems.clear();acceptedSnapshot='';selected=0;
-    $('status').textContent='This review session is unavailable. Open a fresh review link. Drafts are kept.';
-    const link=returnLink();if(link)$('status').append(' ',link);
+    const status=$('status'),link=returnLink();
+    status.textContent='This review session is unavailable. Drafts are kept on this address.';
+    if(link)status.append(' ',link);
+    else if(reviewCommand&&['127.0.0.1','localhost',localHost,domainHost].includes(location.hostname)){
+      status.append(' ');localReviewInstructions(status);
+    }else status.append(' Open a fresh review link from your launcher.');
     persist();render();
   }
   async function api(path,method='GET',body,signal){
@@ -504,17 +521,18 @@
       read.disabled=busy||expired||!!d.sent;tools.append(read);
     }
     count.append(tools);card.append(count,fmt('h2','',i.subject));const body=el('div','situation'),bodyMarkup=L.markup(i.body,document,true);body.append(done?bodyMarkup:selectable(r,'body',bodyMarkup));card.append(body);if(attention(r)&&r.status)card.append(el('p','hint item-status',r.status));
+    if(i.setup&&i.kind==='fyi'&&domainHost&&reviewCommand&&i.subject==='Your board now lives at https://'+domainHost){
+      const help=el('p','subtle','Your localhost review session stays on that address. ');
+      localReviewInstructions(help);body.append(help);
+    }
     if(done){
       const meta=el('div','meta');if(i.blocking)meta.append(el('span','pill blocking','Blocking'));
       if(started&&i.trigger)meta.append(el('span','subtle',`Trigger: ${i.trigger}`));
       else if(i.trigger_pending)meta.append(el('span','pill later','Later'),el('span','subtle',`Waiting for: ${i.trigger}`));else if(i.trigger)meta.append(el('span','pill later','Ready'),el('span','subtle',`Trigger: ${i.trigger}`));
       if(meta.children.length)card.append(meta);
       if(i.command){
-        const cmd=el('div','command'),pre=el('pre');pre.textContent=i.command;pre.tabIndex=0;pre.setAttribute('aria-label','Step to run (not executed by this page)');
-        const copyLabel=i.setup&&i.subject.startsWith('Open Claude')?'Copy example prompt':`Copy step for ${KIND_LABEL[i.kind]} #${i.id}`;
-        const copy=button('Copy',async()=>{try{await navigator.clipboard.writeText(i.command);copy.textContent='Copied';setTimeout(()=>{copy.textContent='Copy';},1500);}catch{$('copy-fallback').hidden=false;$('copy-fallback').value=i.command;$('copy-fallback').select();}});copy.setAttribute('aria-label',copyLabel);
-        copy.dataset.tip='Copy this step';copy.dataset.keys='C';
-        cmd.append(el('p','subtle',i.kind==='action'?'Step':'Command'),pre,copy);card.append(cmd);
+        if(i.setup&&i.subject.startsWith('Open Claude'))card.append(copyableStep(examplePrompt||i.command,'Example prompt','Copy example prompt'));
+        else card.append(copyableStep(i.command,i.kind==='action'?'Step':'Command',`Copy step for ${KIND_LABEL[i.kind]} #${i.id}`));
       }
     }
     card.onpointerdown=e=>{if(!e.target.closest('button,input,textarea')){activeItem=key(r.role,i.id);renderPanel();}};
@@ -659,7 +677,11 @@
     if(screen==='review')renderReview(main);
     else {
       const row=rowFor(selected),lede=el('section','lede');main.append(lede);
-      if(!row){lede.append(el('h1','','No visible boards'),el('p','intro','Ask an agent to post an item, or run quickstart to see a sample board.'));if(queued().length)lede.append(button('Review queued responses',()=>{screen='review';render();}));}
+      if(!row){
+        lede.append(el('h1','','No visible boards'),el('p','intro','Paste this prompt into Claude or Codex to have your agent post a sample item.'));
+        if(examplePrompt)lede.append(copyableStep(examplePrompt,'Example prompt','Copy example prompt'));
+        if(queued().length)lede.append(button('Review queued responses',()=>{screen='review';render();}));
+      }
       else {
         lede.append(el('h1','',boardName(row)),el('p','subtle','Pick responses to queue. Anything you leave alone stays open.'));
         const stat=previousHero?.dataset.board===String(selected)?previousHero:el('div','hero-stat');
