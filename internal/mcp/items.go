@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"github.com/argus-foundry/takk/internal/board"
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 const bodyGuidance = "Format the body for scanning. Open with one short sentence naming the ask or outcome, leave a blank line, then use one fact per \"- **Label:** detail\" bullet. Indent sub-bullets two spaces and use numbered lists for ordered steps. Give each link its own bullet."
@@ -36,7 +35,7 @@ type listInput struct {
 	Limit           int    `json:"limit,omitempty"`
 }
 
-func addItemTools(server *sdk.Server, service *board.Service) {
+func addItemTools(server toolServer, service *board.Service) {
 	addTool(server, "board_post", "Post an item for human attention or future work. Use board_kinds to discover the kinds and their fields. "+
 		"Use decision for a choice that determines how work proceeds, fyi for information, action for a concrete human step, and todo for future work. "+
 		"For an action, set fields.blocking to true when work is stuck now or false when the step can wait. Command and trigger fields describe steps or conditions. "+

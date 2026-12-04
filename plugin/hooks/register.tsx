@@ -117,7 +117,7 @@ async function boardCommand($: Engine, m: Mod, args: string): Promise<string> {
   if (word === 'start') return startService($, m)
   if (word === 'status') {
     const s = await read($, status)
-    if (!s) return 'No board status yet. Run takk init in this project, then reload.'
+    if (!s) return 'No board status yet. Ask Claude to use a board tool to connect.'
     return `${s.open} open, ${s.answered} answered${s.isOffline ? ' (board unreachable, showing the last counts)' : ''}`
   }
   const view = word === 'deferred' ? 'Deferred' : word === 'history' ? 'History' : 'Open'

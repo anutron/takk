@@ -62,6 +62,8 @@ func run(args []string) error {
 		return uninstallCommand(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr)
 	case "demo":
 		return demoCommand(ctx, args[1:], os.Stdout, os.Stderr)
+	case "mcp":
+		return runMCP(ctx)
 	}
 	cfg, err := config.Load()
 	if err != nil {
@@ -70,8 +72,6 @@ func run(args []string) error {
 	switch args[0] {
 	case "decide":
 		return decideCommand(ctx, cfg, args[1:], os.Stdout, os.Stderr)
-	case "mcp":
-		return runMCP(ctx, cfg)
 	}
 	service, closeDB, err := openBoardService(ctx, cfg)
 	if err != nil {

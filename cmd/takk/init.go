@@ -20,6 +20,7 @@ import (
 )
 
 var unsafeIdentifier = regexp.MustCompile(`[^A-Za-z0-9_-]+`)
+var errProjectCredentialMissing = errors.New("project credential missing")
 
 // projectName reduces a directory to the registered project identity that
 // init and the agent integrations share. An empty result means unusable.
@@ -30,6 +31,13 @@ func projectName(dir string) string {
 		name = name[:100]
 	}
 	return name
+}
+
+func mcpProjectName(dir string) string {
+	if name := projectName(dir); name != "" {
+		return name
+	}
+	return fmt.Sprintf("directory-%x", sha256.Sum256([]byte(dir)))
 }
 
 // tokenFilePath keeps agent credentials in the data directory, never in a
@@ -46,16 +54,16 @@ func resolveToken(cfg config.Config, getenv func(string) string, cwd string) (st
 		return v, nil
 	}
 	path := getenv(prefix + "TOKEN_FILE")
+	explicit := path != ""
 	if path == "" {
-		project := projectName(cwd)
-		if project == "" {
-			return "", fmt.Errorf("set %sTOKEN or %sTOKEN_FILE, or run %s init in the project directory", prefix, prefix, brand.Name)
-		}
-		path = tokenFilePath(cfg, project)
+		path = tokenFilePath(cfg, mcpProjectName(cwd))
 	}
 	raw, err := os.ReadFile(path)
 	if err != nil {
-		return "", fmt.Errorf("no credential: set %sTOKEN, or run %s init in the project directory", prefix, brand.Name)
+		if !explicit && errors.Is(err, os.ErrNotExist) {
+			return "", errProjectCredentialMissing
+		}
+		return "", fmt.Errorf("could not read credential file %q: %w", path, err)
 	}
 	token := strings.TrimSpace(string(raw))
 	if token == "" {
@@ -114,14 +122,14 @@ func projectPrincipal(id, project, session string) board.Principal {
 }
 
 func fileCredential(ctx context.Context, cfg config.Config, s *board.Service, directory, filename string, p board.Principal, reuse bool) (string, bool, error) {
-	secret, reused, err := registerFileCredential(ctx, cfg, s, directory, filename, p, reuse)
+	secret, reused, err := registerFileCredential(ctx, cfg, s, directory, filename, p, reuse, nil)
 	if err != nil {
 		return "", false, fmt.Errorf("credential for %s: %w", p.ID, err)
 	}
 	return secret, reused, nil
 }
 
-func registerFileCredential(ctx context.Context, cfg config.Config, s *board.Service, directory, filename string, p board.Principal, reuse bool) (string, bool, error) {
+func registerFileCredential(ctx context.Context, cfg config.Config, s *board.Service, directory, filename string, p board.Principal, reuse bool, prepare func(string) error) (string, bool, error) {
 	if err := os.MkdirAll(cfg.DataDir, 0o700); err != nil {
 		return "", false, err
 	}
@@ -186,6 +194,12 @@ func registerFileCredential(ctx context.Context, cfg config.Config, s *board.Ser
 	issued, err := s.CreateToken(ctx, p, time.Time{}, 0)
 	if err != nil {
 		return "", false, err
+	}
+	if prepare != nil {
+		if err := prepare(issued.Secret); err != nil {
+			_ = s.RevokeToken(ctx, issued.ID)
+			return "", false, err
+		}
 	}
 	if err := writePrivateFile(tokenDir, filename, ".token-"+issued.ID, issued.Secret+"\n"); err != nil {
 		_ = s.RevokeToken(ctx, issued.ID)

@@ -415,7 +415,7 @@ func removeLocalData(dir string) error {
 	}
 	defer root.Close()
 	for _, name := range []string{"board.sqlite", "board.sqlite-wal", "board.sqlite-shm", "config.toml",
-		"tokens", localCredentialDir, serverPIDFile, service.LogFile} {
+		"tokens", localCredentialDir, cliPathFile, serverPIDFile, service.LogFile} {
 		if err := root.RemoveAll(name); err != nil {
 			return err
 		}

@@ -4,7 +4,6 @@ import (
 	"context"
 
 	"github.com/argus-foundry/takk/internal/board"
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 type listBoardsInput struct {
@@ -38,7 +37,7 @@ type kindsOutput struct {
 	Kinds   []board.Kind `json:"kinds"`
 }
 
-func addBoardTools(server *sdk.Server, service *board.Service) {
+func addBoardTools(server toolServer, service *board.Service) {
 	addTool(server, "board_list_boards", "List boards you can access. Continue with the last board id as after_id.",
 		func(ctx context.Context, cred board.Credential, in listBoardsInput) (boardsOutput, error) {
 			boards, err := service.ListBoards(ctx, cred, in.AfterID, in.Limit)

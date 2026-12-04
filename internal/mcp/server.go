@@ -16,12 +16,21 @@ import (
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-func NewHandler(service *board.Service) http.Handler {
-	server := sdk.NewServer(&sdk.Implementation{Name: brand.Name}, nil)
+type toolServer struct {
+	*sdk.Server
+	forward sdk.ToolHandler
+}
+
+func newToolServer(service *board.Service, forward sdk.ToolHandler) *sdk.Server {
+	server := toolServer{Server: sdk.NewServer(&sdk.Implementation{Name: brand.Name}, nil), forward: forward}
 	addItemTools(server, service)
 	addBoardTools(server, service)
 	addDeliveryTools(server, service)
+	return server.Server
+}
 
+func NewHandler(service *board.Service) http.Handler {
+	server := newToolServer(service, nil)
 	stream := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return server }, &sdk.StreamableHTTPOptions{
 		Stateless:                    true,
 		JSONResponse:                 true,
@@ -46,7 +55,7 @@ func NewHandler(service *board.Service) http.Handler {
 	})
 }
 
-func addTool[In, Out any](server *sdk.Server, name, description string, run func(context.Context, board.Credential, In) (Out, error)) {
+func addTool[In, Out any](server toolServer, name, description string, run func(context.Context, board.Credential, In) (Out, error)) {
 	schema, err := jsonschema.ForType(reflect.TypeFor[In](), &jsonschema.ForOptions{
 		// A kind definition governs the arbitrary JSON values under fields.
 		TypeSchemas: map[reflect.Type]*jsonschema.Schema{reflect.TypeFor[json.RawMessage](): {}},
@@ -54,7 +63,12 @@ func addTool[In, Out any](server *sdk.Server, name, description string, run func
 	if err != nil {
 		panic(err)
 	}
-	sdk.AddTool(server, &sdk.Tool{Name: name, Description: description, InputSchema: schema},
+	tool := &sdk.Tool{Name: name, Description: description, InputSchema: schema}
+	if server.forward != nil {
+		server.AddTool(tool, server.forward)
+		return
+	}
+	sdk.AddTool(server.Server, tool,
 		func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, any, error) {
 			info := req.GetExtra()
 			if info == nil || info.TokenInfo == nil {

@@ -7,6 +7,22 @@ name=${module##*/}
 command=$1
 shift
 
+if [ "$command" = mcp ]; then
+    data_dir=${TAKK_DATA_DIR:-}
+    if [ -z "$data_dir" ] && [ -n "${HOME:-}" ]; then
+        case "$(uname -s)" in
+            Darwin) data_dir="$HOME/Library/Application Support/$name" ;;
+            *) data_dir="${XDG_CONFIG_HOME:-$HOME/.config}/$name" ;;
+        esac
+    fi
+    if [ -n "$data_dir" ] && [ -r "$data_dir/cli-path" ]; then
+        cli=$(cat "$data_dir/cli-path")
+        case "$cli" in
+            /*) if [ -f "$cli" ] && [ -x "$cli" ]; then exec "$cli" "$command" "$@"; fi ;;
+        esac
+    fi
+fi
+
 if command -v "$name" >/dev/null 2>&1; then
     exec "$name" "$command" "$@"
 fi

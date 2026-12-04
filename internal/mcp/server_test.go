@@ -311,7 +311,9 @@ func TestTransportAuthorizationAndProxy(t *testing.T) {
 	handlerTransport, clientTransport := sdk.NewInMemoryTransports()
 	proxyErr := make(chan error, 1)
 	go func() {
-		proxyErr <- Proxy(ctx, server.URL, f.agent.Secret, handlerTransport)
+		proxyErr <- Proxy(ctx, func(context.Context) (string, string, error) {
+			return server.URL, f.agent.Secret, nil
+		}, handlerTransport)
 	}()
 	t.Cleanup(func() {
 		cancel()

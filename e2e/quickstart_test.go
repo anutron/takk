@@ -166,7 +166,8 @@ esac
 	credentialPath := credentials[0]
 	credential, err := os.ReadFile(credentialPath)
 	check(t, err)
-	for _, private := range []string{credentialPath, filepath.Join(data, "local", "reviewer.token"), filepath.Join(data, "server.pid"), filepath.Join(data, "server.log")} {
+	for _, private := range []string{credentialPath, filepath.Join(data, "local", "reviewer.token"),
+		filepath.Join(data, "cli-path"), filepath.Join(data, "server.pid"), filepath.Join(data, "server.log")} {
 		mode, err := os.Stat(private)
 		check(t, err)
 		if mode.Mode().Perm() != 0600 {

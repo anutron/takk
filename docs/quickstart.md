@@ -20,8 +20,8 @@ If you choose **Sexy domain**, follow the setup cards’ puma-dev commands on
 macOS. When the HTTPS address is ready, the completion FYI links to
 [https://takk.board](https://takk.board). It opens Decide, and fresh review
 links also use that address. Follow the last card’s example prompt to make
-your first post. If Claude was open before setup, use `/reload-plugins` or
-reopen it in the same project.
+your first post. If Claude was open before the CLI was installed and the
+tools are missing, use `/reload-plugins`.
 
 ## From a checkout
 
@@ -85,10 +85,10 @@ With Claude Code 2.1.292 or later, install the plugin at user scope with:
 claude plugin install takk --marketplace argus-foundry/takk --scope user
 ```
 
-Run the printed Claude launch command from the project quickstart registered.
-It supplies the binary location, data directory and port. For a one-session
-trial, run the printed `claude --plugin-dir …` alternative. Both load the mod,
-board skills and MCP connection. For Codex, see the [Codex setup](codex.md).
+Launch Claude in any project after quickstart and plugin installation.
+The installed plugin finds the CLI and registers the project on the first
+board tool call. For a one-session trial, run the printed
+`claude --plugin-dir …` command. For Codex, see the [Codex setup](codex.md).
 
 ```sh
 claude plugin uninstall takk@takk --scope user
