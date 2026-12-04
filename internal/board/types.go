@@ -32,6 +32,7 @@ type Settings struct {
 	EventRetention         int
 	HumanSessionBoardLimit int
 	TrustedOrigins         []string
+	TrustForwardedHeaders  bool
 }
 
 type Role string

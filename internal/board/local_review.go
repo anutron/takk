@@ -105,6 +105,7 @@ func (s *Service) ResetDemo(ctx context.Context, human Credential) (bool, error)
 			`DELETE FROM notice_recipients WHERE notice_id IN (SELECT id FROM notices WHERE board_id=?)`,
 			`DELETE FROM notices WHERE board_id=?`,
 			`DELETE FROM receipts WHERE board_id=?`,
+			`DELETE FROM imported_receipts WHERE board_id=?`,
 			`DELETE FROM events WHERE board_id=?`,
 			`DELETE FROM items WHERE board_id=?`,
 			`DELETE FROM members WHERE board_id=?`,

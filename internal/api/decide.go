@@ -120,14 +120,15 @@ func reviewOrigin(r *http.Request) string {
 }
 
 func (s server) browserOrigin(r *http.Request, bound string) string {
-	host := r.Header.Get("X-Forwarded-Host")
-	if host == "" {
-		host = r.Host
-	}
-	scheme := r.Header.Get("X-Forwarded-Proto")
-	forwarded := scheme + "://" + host
-	if s.service.TrustsOrigin(forwarded) {
-		return forwarded
+	if s.service.TrustForwardedHeaders() {
+		host := r.Header.Get("X-Forwarded-Host")
+		if host == "" {
+			host = r.Host
+		}
+		forwarded := r.Header.Get("X-Forwarded-Proto") + "://" + host
+		if s.service.TrustsOrigin(forwarded) {
+			return forwarded
+		}
 	}
 	// A proxy that preserves Host can establish a trusted origin during
 	// exchange even when it doesn't send forwarded headers.

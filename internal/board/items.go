@@ -151,7 +151,12 @@ func (s *Service) postOnBoard(ctx context.Context, tx *sql.Tx, a access, b board
 	i := Item{BoardID: b.ID, Kind: k.Key, KindVersion: k.Version, Subject: input.Subject, Body: input.Body, Fields: fields,
 		State: k.Initial, Revision: 1, CreatedAt: now, UpdatedAt: now, Author: actor, UpdatedBy: actor, Assignee: assignee, AuthorPrincipal: a.ID, UpdatedByPrincipal: a.ID}
 	setAttention(&i, k)
-	err = tx.QueryRowContext(ctx, `INSERT INTO items(board_id,kind,kind_version,revision,payload) VALUES(?,?,?,?, '{}') RETURNING id`, b.ID, k.Key, k.Version, i.Revision).Scan(&i.ID)
+	err = tx.QueryRowContext(ctx, `INSERT INTO items(id,board_id,kind,kind_version,revision,payload)
+		SELECT value+1,?,?,?,?, '{}' FROM board_sequences WHERE name='item' AND value<9223372036854775807
+		RETURNING id`, b.ID, k.Key, k.Version, i.Revision).Scan(&i.ID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Item{}, fmt.Errorf("%w: item IDs exhausted", ErrConflict)
+	}
 	if err != nil {
 		return Item{}, err
 	}

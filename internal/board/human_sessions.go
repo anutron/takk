@@ -8,8 +8,11 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"net"
+	"net/netip"
 	"net/url"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -42,12 +45,62 @@ type ReturnLink struct {
 
 func validTrustedOrigin(origin string) bool {
 	u, err := url.Parse(origin)
-	return err == nil && (u.Scheme == "http" || u.Scheme == "https") && u.Hostname() != "" &&
-		u.User == nil && u.Path == "" && origin == u.Scheme+"://"+u.Host
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || origin != u.Scheme+"://"+u.Host {
+		return false
+	}
+	hostname := u.Hostname()
+	if hostname == "" || hostname != strings.ToLower(hostname) {
+		return false
+	}
+	host := hostname
+	if addr, err := netip.ParseAddr(hostname); err == nil {
+		if addr.Zone() != "" || addr.String() != hostname {
+			return false
+		}
+		if addr.Is6() {
+			host = "[" + hostname + "]"
+		}
+	} else if !canonicalDomain(hostname) {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		number, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || strconv.FormatUint(number, 10) != port ||
+			(u.Scheme == "http" && port == "80") || (u.Scheme == "https" && port == "443") {
+			return false
+		}
+		host = net.JoinHostPort(hostname, port)
+	}
+	return u.Host == host
+}
+
+func canonicalDomain(host string) bool {
+	if strings.ContainsFunc(host, func(ch rune) bool {
+		return !(ch >= 'a' && ch <= 'z' || ch >= '0' && ch <= '9' || ch == '-' || ch == '_' || ch == '.')
+	}) {
+		return false
+	}
+	// Browsers interpret numeric final labels as IPv4, including shorthand
+	// and non-decimal forms. Canonical IP literals were handled above.
+	domain := strings.TrimSuffix(host, ".")
+	last := domain[strings.LastIndexByte(domain, '.')+1:]
+	if last == "" || !strings.ContainsFunc(last, func(ch rune) bool { return ch < '0' || ch > '9' }) {
+		return false
+	}
+	if hex, ok := strings.CutPrefix(last, "0x"); ok {
+		if _, err := strconv.ParseUint(hex, 16, 32); err == nil || hex == "" {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *Service) TrustsOrigin(origin string) bool {
 	return slices.Contains(s.settings().TrustedOrigins, origin)
+}
+
+func (s *Service) TrustForwardedHeaders() bool {
+	return s.settings().TrustForwardedHeaders
 }
 
 func (link ReturnLink) valid() bool {

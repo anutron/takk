@@ -205,4 +205,19 @@ CREATE TABLE imported_receipts (
 	payload TEXT NOT NULL,
 	PRIMARY KEY(board_id,actor_id,action_id)
 );
+`, `
+ALTER TABLE boards ADD COLUMN event_prune_version INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE board_sequences (
+	name TEXT PRIMARY KEY,
+	value INTEGER NOT NULL
+);
+INSERT INTO board_sequences(name,value) SELECT 'item',COALESCE(MAX(id),0) FROM items;
+INSERT INTO board_sequences(name,value) VALUES('event_prune',0);
+CREATE TABLE retired_item_ids (id INTEGER PRIMARY KEY);
+CREATE TRIGGER items_record_allocated_id AFTER INSERT ON items BEGIN
+	UPDATE board_sequences SET value=MAX(value,NEW.id) WHERE name='item';
+END;
+CREATE TRIGGER items_record_retired_id AFTER DELETE ON items BEGIN
+	INSERT INTO retired_item_ids(id) VALUES(OLD.id);
+END;
 `}

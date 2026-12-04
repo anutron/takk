@@ -37,16 +37,16 @@ func parseCursor(cursor string) (boardID, sequence int64, err error) {
 	return boardID, sequence, nil
 }
 
-// A cross-board cursor remembers the retention floor observed at the start
-// of the scan so old gaps don't interrupt paging through retained events.
-func makeCrossBoardCursor(sequence, floor int64) string {
+// A cross-board cursor remembers the latest retention version it observed
+// so old gaps don't interrupt paging through retained events.
+func makeCrossBoardCursor(sequence, version int64) string {
 	var raw [24]byte
 	binary.BigEndian.PutUint64(raw[8:16], uint64(sequence))
-	binary.BigEndian.PutUint64(raw[16:], uint64(floor))
+	binary.BigEndian.PutUint64(raw[16:], uint64(version))
 	return base64.RawURLEncoding.EncodeToString(raw[:])
 }
 
-func parseCrossBoardCursor(cursor string) (sequence, floor int64, err error) {
+func parseCrossBoardCursor(cursor string) (sequence, version int64, err error) {
 	if len(cursor) != 32 {
 		return 0, 0, ErrInvalid
 	}
@@ -55,11 +55,11 @@ func parseCrossBoardCursor(cursor string) (sequence, floor int64, err error) {
 		return 0, 0, ErrInvalid
 	}
 	sequence = int64(binary.BigEndian.Uint64(raw[8:16]))
-	floor = int64(binary.BigEndian.Uint64(raw[16:]))
-	if sequence < 0 || floor < 0 {
+	version = int64(binary.BigEndian.Uint64(raw[16:]))
+	if sequence < 0 || version < 0 {
 		return 0, 0, ErrInvalid
 	}
-	return sequence, floor, nil
+	return sequence, version, nil
 }
 
 func (s *Service) emit(ctx context.Context, tx *sql.Tx, i Item, op string, now time.Time) error {
@@ -87,7 +87,13 @@ func pruneEvents(ctx context.Context, tx *sql.Tx, boardID, through int64) error 
 	if _, err := tx.ExecContext(ctx, `DELETE FROM events WHERE board_id=? AND id<=?`, boardID, through); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `UPDATE boards SET event_floor=MAX(event_floor,?) WHERE id=?`, through, boardID)
+	if _, err := tx.ExecContext(ctx, `UPDATE board_sequences SET value=value+1 WHERE name='event_prune'
+		AND EXISTS(SELECT 1 FROM boards WHERE id=? AND event_floor<?)`, boardID, through); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE boards SET event_floor=?,
+		event_prune_version=(SELECT value FROM board_sequences WHERE name='event_prune')
+		WHERE id=? AND event_floor<?`, through, boardID, through)
 	return err
 }
 
@@ -117,24 +123,19 @@ func (s *Service) PruneEvents(ctx context.Context, cursor string) error {
 
 func (s *Service) Events(ctx context.Context, cred Credential, boardID int64, cursor string, limit int) (EventPage, error) {
 	return authorized(ctx, s, cred, GrantRead, func(tx *sql.Tx, a access) (EventPage, error) {
-		var head, floor int64
+		var sequence, knownVersion int64
 		const accessible = ` FROM boards b WHERE (?=0 OR b.id=?)` + boardAccess
 		args, err := s.deliveryScope(ctx, tx, a, boardID)
 		if err != nil {
 			return EventPage{}, err
 		}
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(b.event_head),0),COALESCE(MAX(b.event_floor),0)`+accessible,
-			args...).Scan(&head, &floor); err != nil {
-			return EventPage{}, err
-		}
-		sequence, knownFloor := int64(0), floor
 		if cursor != "" {
 			if boardID == 0 {
-				sequence, knownFloor, err = parseCrossBoardCursor(cursor)
+				sequence, knownVersion, err = parseCrossBoardCursor(cursor)
 			} else {
 				var id int64
 				id, sequence, err = parseCursor(cursor)
-				if err == nil && (id != boardID || sequence > head) {
+				if err == nil && id != boardID {
 					err = ErrInvalid
 				}
 			}
@@ -142,15 +143,26 @@ func (s *Service) Events(ctx context.Context, cred Credential, boardID int64, cu
 				return EventPage{}, err
 			}
 		}
+		var head, floor, version, gapVersion int64
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(b.event_head),0),COALESCE(MAX(b.event_floor),0),
+			COALESCE(MAX(b.event_prune_version),0),
+			COALESCE(MAX(CASE WHEN b.event_floor>? THEN b.event_prune_version END),0)`+accessible,
+			append([]any{sequence}, args...)...).Scan(&head, &floor, &version, &gapVersion)
+		if err != nil {
+			return EventPage{}, err
+		}
+		if boardID != 0 && sequence > head {
+			return EventPage{}, ErrInvalid
+		}
 		out := EventPage{Events: []Event{}}
 		cursorFor := func(id int64) string {
 			if boardID == 0 {
-				return makeCrossBoardCursor(id, max(knownFloor, floor))
+				return makeCrossBoardCursor(id, max(knownVersion, version))
 			}
 			return makeCursor(boardID, id)
 		}
 		out.Cursor = cursorFor(sequence)
-		if sequence < floor && (boardID != 0 || knownFloor < floor) {
+		if (boardID != 0 && sequence < floor) || (boardID == 0 && cursor != "" && gapVersion > knownVersion) {
 			out.Resnapshot = true
 			if boardID == 0 {
 				out.Cursor = cursorFor(head)

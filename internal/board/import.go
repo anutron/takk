@@ -85,6 +85,13 @@ func (s *Service) importItem(ctx context.Context, tx *sql.Tx, a access, input Im
 	if !errors.Is(err, sql.ErrNoRows) {
 		return Item{}, Kind{}, false, err
 	}
+	var retired bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM retired_item_ids WHERE id=?)`, i.ID).Scan(&retired); err != nil {
+		return Item{}, Kind{}, false, err
+	}
+	if retired {
+		return Item{}, Kind{}, false, ErrConflict
+	}
 	if i.KindVersion <= 0 || i.CreatedAt.IsZero() || i.UpdatedAt.Before(i.CreatedAt) ||
 		i.Revision < 0 || !validItemContent(i.Subject, i.Body) {
 		return Item{}, Kind{}, false, ErrInvalid
@@ -126,7 +133,7 @@ func (s *Service) importItem(ctx context.Context, tx *sql.Tx, a access, input Im
 	if err != nil {
 		return Item{}, Kind{}, false, err
 	}
-	// SQLite allocates later INTEGER PRIMARY KEY values above the current max.
+	// The insertion trigger advances the allocation sequence for imported IDs.
 	_, err = tx.ExecContext(ctx, `INSERT INTO items(id,board_id,kind,kind_version,revision,payload,import_fingerprint)
 		VALUES(?,?,?,?,?,?,?)`, i.ID, i.BoardID, i.Kind, i.KindVersion, i.Revision, string(raw), fingerprint[:])
 	if err != nil {

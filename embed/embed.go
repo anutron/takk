@@ -73,6 +73,8 @@ type Options struct {
 
 	// TrustedOrigins lists HTTP(S) origins where a reverse proxy serves Decide.
 	TrustedOrigins []string
+	// TrustForwardedHeaders lets an explicitly trusted proxy supply its public origin.
+	TrustForwardedHeaders bool
 	// HumanSessionBoardLimit overrides the default of 256 boards per ticket.
 	HumanSessionBoardLimit int
 }
@@ -83,6 +85,9 @@ func New(ctx context.Context, options Options) (*Server, error) {
 	settings := options.Settings
 	if options.TrustedOrigins != nil {
 		settings.TrustedOrigins = options.TrustedOrigins
+	}
+	if options.TrustForwardedHeaders {
+		settings.TrustForwardedHeaders = true
 	}
 	if options.HumanSessionBoardLimit != 0 {
 		settings.HumanSessionBoardLimit = options.HumanSessionBoardLimit

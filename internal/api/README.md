@@ -107,7 +107,10 @@ operation still checks the reviewer's current membership and grants.
 
 Set `trusted_origins` in the standalone TOML file or
 `embed.Options.TrustedOrigins` to the public HTTP(S) origins of a reverse
-proxy serving `/decide`, its assets and the human-session API paths. Have the
-proxy preserve the public Host or supply `X-Forwarded-Host` and
-`X-Forwarded-Proto` from its request metadata. The cookie uses the API path
-and is marked Secure when the public origin uses HTTPS.
+proxy serving `/decide`, its assets and the human-session API paths. List
+origins as browsers send them, with a lowercase host and default ports
+omitted. Prefer preserving the public Host. When the proxy replaces it,
+enable `trust_forwarded_headers` or `embed.Options.TrustForwardedHeaders`
+and have the proxy replace `X-Forwarded-Host` and `X-Forwarded-Proto` with
+its request metadata. The cookie uses the API path and is marked Secure
+when the public origin uses HTTPS.

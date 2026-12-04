@@ -81,9 +81,9 @@ func (settings Settings) Validate() error {
 	if !validText(settings.Namespace, 128, true) || settings.EventRetention < 0 || settings.HumanSessionBoardLimit < 0 {
 		return ErrInvalid
 	}
-	for _, origin := range settings.TrustedOrigins {
+	for index, origin := range settings.TrustedOrigins {
 		if !validTrustedOrigin(origin) {
-			return fmt.Errorf("%w: trusted origins must be HTTP or HTTPS origins without paths, queries or credentials", ErrInvalid)
+			return fmt.Errorf("%w: trusted_origins entry %d must use canonical HTTP(S) spelling with no path or default port", ErrInvalid, index+1)
 		}
 	}
 	return ValidateKindKeys(settings.EnabledKinds)

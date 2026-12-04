@@ -119,6 +119,7 @@ func TestIntegrationBoardMigration(t *testing.T) {
 	if err != nil || len(events.Events) != 1 || events.Events[0].BoardID != child.ID {
 		t.Fatalf("events: %+v, %v", events, err)
 	}
+	testHistoricalOutcomes(t, admin, child.ID, now)
 	ids := make([]int64, 33)
 	for index := range ids {
 		b, err := admin.CreateBoard(ctx, client.CreateBoardRequest{Name: "Review board", ExternalKey: fmt.Sprintf("review:%d", index)})
@@ -135,12 +136,68 @@ func TestIntegrationBoardMigration(t *testing.T) {
 	}
 }
 
+func testHistoricalOutcomes(t *testing.T, admin *client.Client, boardID int64, at time.Time) {
+	t.Helper()
+	ctx := t.Context()
+	kind, err := admin.PublishKind(ctx, client.Kind{Key: "argus/task", Label: "Task", Purpose: "Track authored work",
+		Initial: "open", States: []client.State{{Key: "open"}, {Key: "done", Terminal: true}, {Key: "dropped", Terminal: true}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fixtures := []struct {
+		kind, state, outcome, note string
+		version                    int
+		terminal                   bool
+	}{
+		{"todo", "resolved", "dropped", "The task is obsolete", 1, true},
+		{"fyi", "resolved", "dismissed", "", 1, true},
+		{"fyi", "open", "", "", 1, false},
+		{"action", "resolved", "done", "Checked the deployment", 1, true},
+		{kind.Key, "done", "done", "", kind.Version, true},
+		{kind.Key, "dropped", "dropped", "Requirements moved", kind.Version, true},
+	}
+	inputs := make([]client.ImportItem, 0, len(fixtures))
+	for index, entry := range fixtures {
+		item := client.Item{ID: int64(1000 + index), BoardID: boardID, Subject: "Historical " + entry.kind,
+			Kind: entry.kind, KindVersion: entry.version, State: entry.state, Terminal: entry.terminal,
+			Outcome: entry.outcome, Note: entry.note, CreatedAt: at, UpdatedAt: at}
+		if entry.terminal {
+			item.ResolvedBy = "Aaron"
+		}
+		if entry.kind == "action" {
+			item.Fields = map[string]json.RawMessage{"blocking": json.RawMessage("false")}
+		}
+		input := client.ImportItem{Item: item}
+		if entry.kind == "fyi" && !entry.terminal {
+			input.Receipts = []client.ImportReceipt{{Receipt: client.Receipt{ActionID: "fyi-comment", Action: "comment",
+				Result: "commented", PrincipalID: "legacy-human", Actor: "Aaron", Note: "Thanks for the note", At: at}}}
+		}
+		inputs = append(inputs, input)
+	}
+	result, err := admin.ImportItems(ctx, inputs)
+	if err != nil || len(result.Items) != len(inputs) {
+		t.Fatalf("historical outcomes import: %v", err)
+	}
+	for index, got := range result.Items {
+		want := inputs[index]
+		if got.ID != want.ID || got.Kind != want.Kind || got.KindVersion != want.KindVersion || got.State != want.State ||
+			got.Terminal != want.Terminal || got.Outcome != want.Outcome || got.Note != want.Note || got.ResolvedBy != want.ResolvedBy {
+			t.Fatalf("historical outcome %d = %+v, want %+v", index, got, want.Item)
+		}
+	}
+	receipt, err := admin.GetReceipt(ctx, boardID, "fyi-comment", "legacy-human")
+	if err != nil || receipt.Result != "commented" || receipt.Note != "Thanks for the note" || receipt.Item.Terminal {
+		t.Fatalf("commented FYI receipt: %+v, %v", receipt, err)
+	}
+}
+
 func TestHumanReviewBehindTrustedProxy(t *testing.T) {
 	ctx := context.Background()
 	proxy := httptest.NewUnstartedServer(nil)
 	t.Cleanup(proxy.Close)
 	origin := "https://" + proxy.Listener.Addr().String()
-	server, err := embed.New(ctx, embed.Options{DataDir: t.TempDir(), TrustedOrigins: []string{origin}, HumanSessionBoardLimit: 1})
+	server, err := embed.New(ctx, embed.Options{DataDir: t.TempDir(), TrustedOrigins: []string{origin}, HumanSessionBoardLimit: 1,
+		TrustForwardedHeaders: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,10 +276,75 @@ func TestHumanReviewBehindTrustedProxy(t *testing.T) {
 	if err != nil || session.ReturnLink == nil || *session.ReturnLink != link {
 		t.Fatalf("current review: %+v, %v", session.ReturnLink, err)
 	}
+	direct, err := http.NewRequestWithContext(ctx, http.MethodGet, upstream.URL+"/api/v1/human-sessions/current", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicURL, err := url.Parse(origin + "/api/v1/human-sessions/current")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, cookie := range proxy.Client().Jar.Cookies(publicURL) {
+		direct.AddCookie(cookie)
+	}
+	res, err = upstream.Client().Do(direct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("session used on mismatched origin: %d", res.StatusCode)
+	}
+	noOrigin, err := http.NewRequestWithContext(ctx, http.MethodPost, fmt.Sprintf("%s/api/v1/boards/%d/responses", origin, ids[0]),
+		strings.NewReader(`{"actions":[]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	noOrigin.Header.Set("Content-Type", "application/json")
+	noOrigin.Header.Set("X-CSRF-Token", session.CSRF)
+	res, err = proxy.Client().Do(noOrigin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("mutation without Origin: %d", res.StatusCode)
+	}
 	reply, err := browser.WithCSRF(session.CSRF).Respond(ctx, ids[0], []client.Response{
 		{ItemID: item.ID, ExpectedRevision: item.Revision, ActionID: "answer-from-proxy", Action: "answer", Note: "Yes"},
 	})
 	if err != nil || len(reply.Results) != 1 || reply.Results[0].Receipt == nil {
 		t.Fatalf("proxied response: %+v, %v", reply, err)
+	}
+}
+
+func TestUntrustedForwardingIgnored(t *testing.T) {
+	const spoofed = "https://board.test:7743"
+	server, err := embed.New(t.Context(), embed.Options{DataDir: t.TempDir(), TrustedOrigins: []string{spoofed}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { server.Close() })
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:7745/api/v1/human-sessions", strings.NewReader(`{"ticket":"bad"}`))
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Origin", spoofed)
+	req.Header.Set("X-Forwarded-Host", "board.test:7743")
+	req.Header.Set("X-Forwarded-Proto", "https")
+	rr := httptest.NewRecorder()
+	server.ServeHTTP(rr, req)
+	if rr.Code != http.StatusForbidden {
+		t.Fatalf("forwarded-origin exchange reached ticket authentication: %d", rr.Code)
+	}
+}
+
+func TestRejectNoncanonicalTrustedOrigins(t *testing.T) {
+	for _, origin := range []string{"https://EXAMPLE.test", "https://example.test:443", "http://example.test:80", "http://example.test:07743"} {
+		t.Run(origin, func(t *testing.T) {
+			server, err := embed.New(t.Context(), embed.Options{DataDir: t.TempDir(), TrustedOrigins: []string{origin}})
+			if err == nil {
+				server.Close()
+				t.Fatalf("accepted noncanonical trusted origin %q", origin)
+			}
+		})
 	}
 }
