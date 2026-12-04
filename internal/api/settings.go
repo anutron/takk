@@ -35,7 +35,7 @@ func MountSettings(mux *http.ServeMux, service *board.Service, owner string, bac
 		noStore(w)
 		_, session, err := s.browserSession(r)
 		if err == nil {
-			err = checkBrowserRequest(r, session)
+			err = s.checkBrowserRequest(r, session)
 		}
 		if err == nil && (session.PrincipalID != owner || !session.CanRespond) {
 			err = board.ErrForbidden

@@ -19,11 +19,13 @@ type boardRecord struct {
 	floor int64
 }
 
-const boardColumns = "b.id,b.name,b.mode,b.owner,b.ownership_key,b.kinds,b.event_head,b.event_floor"
+const boardColumns = "id,name,mode,owner,ownership_key,kinds,event_head,event_floor," +
+	"COALESCE(external_key,''),COALESCE(parent_board_id,0),sort_order,COALESCE(title,name),hidden"
 
 func scanBoard(row interface{ Scan(...any) error }) (boardRecord, error) {
 	var b boardRecord
-	err := row.Scan(&b.ID, &b.Name, &b.Mode, &b.Owner, &b.key, &b.kinds, &b.head, &b.floor)
+	err := row.Scan(&b.ID, &b.Name, &b.Mode, &b.Owner, &b.key, &b.kinds, &b.head, &b.floor,
+		&b.ExternalKey, &b.ParentBoardID, &b.SortOrder, &b.Title, &b.Hidden)
 	return b, err
 }
 
@@ -121,19 +123,47 @@ func (s *Service) ResolveBoard(ctx context.Context, cred Credential, explicit in
 }
 
 func (s *Service) CreateBoard(ctx context.Context, cred Credential, name string, selectForSession bool) (Board, error) {
+	return s.CreateBoardByKey(ctx, cred, name, selectForSession, "")
+}
+
+func (s *Service) CreateBoardByKey(ctx context.Context, cred Credential, name string, selectForSession bool, externalKey string) (Board, error) {
 	return authorized(ctx, s, cred, GrantCreateBoard, func(tx *sql.Tx, a access) (Board, error) {
-		if !s.settings().AllowOverride || a.boardID != 0 {
+		if (!s.settings().AllowOverride && externalKey == "") || a.boardID != 0 ||
+			(externalKey != "" && !a.isIntegration()) {
 			return Board{}, ErrForbidden
 		}
 		name = strings.TrimSpace(name)
-		if !validText(name, 128, true) || selectForSession && a.Session == "" {
+		if !validText(name, 128, true) || (externalKey != "" && !validText(externalKey, 256, true)) ||
+			selectForSession && (a.Session == "" || !s.settings().AllowOverride) {
 			return Board{}, ErrInvalid
 		}
 		var id int64
-		err := tx.QueryRowContext(ctx, `INSERT INTO boards(namespace,mode,ownership_key,name,owner) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id`, s.settings().Namespace, manualMode, name, name, a.ID).Scan(&id)
-		if errors.Is(err, sql.ErrNoRows) {
-			return Board{}, ErrConflict
+		ns := s.settings().Namespace
+		key := name
+		if externalKey != "" {
+			err := tx.QueryRowContext(ctx, `SELECT id FROM boards WHERE namespace=? AND external_key=?`, ns, externalKey).Scan(&id)
+			if err != nil && !errors.Is(err, sql.ErrNoRows) {
+				return Board{}, err
+			}
+			if id == 0 {
+				unique, err := randomSecret()
+				if err != nil {
+					return Board{}, err
+				}
+				key = "\x00" + unique
+			}
 		}
+		if id == 0 {
+			err := tx.QueryRowContext(ctx, `INSERT INTO boards(namespace,mode,ownership_key,name,owner,external_key)
+				VALUES(?,?,?,?,?,NULLIF(?,'')) ON CONFLICT DO NOTHING RETURNING id`, ns, manualMode, key, name, a.ID, externalKey).Scan(&id)
+			if errors.Is(err, sql.ErrNoRows) {
+				return Board{}, ErrConflict
+			}
+			if err != nil {
+				return Board{}, err
+			}
+		}
+		b, err := s.boardFor(ctx, tx, a, id)
 		if err != nil {
 			return Board{}, err
 		}
@@ -142,7 +172,69 @@ func (s *Service) CreateBoard(ctx context.Context, cred Credential, name string,
 				return Board{}, err
 			}
 		}
-		return Board{ID: id, Name: name, Mode: manualMode, Owner: a.ID}, nil
+		return b.Board, nil
+	})
+}
+
+func (s *Service) UpdateBoard(ctx context.Context, cred Credential, id int64, patch BoardPatch) (Board, error) {
+	return authorized(ctx, s, cred, GrantManageBoard, func(tx *sql.Tx, a access) (Board, error) {
+		if !a.isIntegration() {
+			return Board{}, ErrForbidden
+		}
+		record, err := s.boardFor(ctx, tx, a, id)
+		if err != nil {
+			return Board{}, err
+		}
+		b := record.Board
+		if patch.Title != nil {
+			b.Title = strings.TrimSpace(*patch.Title)
+			if !validText(b.Title, 128, true) {
+				return Board{}, ErrInvalid
+			}
+		}
+		if patch.SortOrder != nil {
+			b.SortOrder = *patch.SortOrder
+		}
+		if patch.Hidden != nil {
+			b.Hidden = *patch.Hidden
+		}
+		if patch.ExternalKey != nil {
+			b.ExternalKey = *patch.ExternalKey
+			if b.ExternalKey != "" && !validText(b.ExternalKey, 256, true) {
+				return Board{}, ErrInvalid
+			}
+			var duplicate bool
+			err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM boards WHERE namespace=? AND external_key=? AND id<>?)`,
+				s.settings().Namespace, b.ExternalKey, id).Scan(&duplicate)
+			if err != nil {
+				return Board{}, err
+			}
+			if duplicate {
+				return Board{}, fmt.Errorf("%w: external key already exists", ErrConflict)
+			}
+		}
+		if patch.ParentBoardID != nil {
+			b.ParentBoardID = *patch.ParentBoardID
+			if b.ParentBoardID != 0 {
+				if _, err := s.boardFor(ctx, tx, a, b.ParentBoardID); err != nil {
+					return Board{}, fmt.Errorf("%w: parent board is unavailable", ErrInvalid)
+				}
+				var cycle bool
+				err := tx.QueryRowContext(ctx, `WITH RECURSIVE ancestors(id) AS (
+					SELECT ? UNION SELECT b.parent_board_id FROM boards b JOIN ancestors a ON a.id=b.id
+					WHERE b.parent_board_id IS NOT NULL
+				) SELECT EXISTS(SELECT 1 FROM ancestors WHERE id=?)`, b.ParentBoardID, id).Scan(&cycle)
+				if err != nil {
+					return Board{}, err
+				}
+				if cycle {
+					return Board{}, fmt.Errorf("%w: cyclic board hierarchy", ErrInvalid)
+				}
+			}
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE boards SET external_key=NULLIF(?,''),parent_board_id=NULLIF(?,0),
+			sort_order=?,title=?,hidden=? WHERE id=?`, b.ExternalKey, b.ParentBoardID, b.SortOrder, b.Title, b.Hidden, id)
+		return b, err
 	})
 }
 

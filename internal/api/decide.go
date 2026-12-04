@@ -89,13 +89,14 @@ func redirectToDecide(w http.ResponseWriter, r *http.Request) {
 
 func (s server) humanTicket(r request) {
 	var input struct {
-		PrincipalID string  `json:"principal_id"`
-		BoardIDs    []int64 `json:"board_ids"`
+		PrincipalID string            `json:"principal_id"`
+		BoardIDs    []int64           `json:"board_ids"`
+		ReturnLink  *board.ReturnLink `json:"return_link"`
 	}
 	if !r.read(&input) {
 		return
 	}
-	ticket, err := s.service.MintHumanTicket(r.Context(), r.cred, input.PrincipalID, input.BoardIDs)
+	ticket, err := s.service.MintHumanTicketWithReturnLink(r.Context(), r.cred, input.PrincipalID, input.BoardIDs, input.ReturnLink)
 	reply(r.ResponseWriter, http.StatusCreated, struct {
 		Ticket string `json:"ticket"`
 	}{ticket}, err)
@@ -118,14 +119,32 @@ func reviewOrigin(r *http.Request) string {
 	return "http://" + r.Host
 }
 
-func sameOrigin(r *http.Request) bool {
-	origin := reviewOrigin(r)
-	return origin != "" && r.Header.Get("Origin") == origin
+func (s server) browserOrigin(r *http.Request, bound string) string {
+	host := r.Header.Get("X-Forwarded-Host")
+	if host == "" {
+		host = r.Host
+	}
+	scheme := r.Header.Get("X-Forwarded-Proto")
+	forwarded := scheme + "://" + host
+	if s.service.TrustsOrigin(forwarded) {
+		return forwarded
+	}
+	// A proxy that preserves Host can establish a trusted origin during
+	// exchange even when it doesn't send forwarded headers.
+	candidate := bound
+	if candidate == "" {
+		candidate = r.Header.Get("Origin")
+	}
+	if (candidate == "http://"+r.Host || candidate == "https://"+r.Host) && s.service.TrustsOrigin(candidate) {
+		return candidate
+	}
+	return reviewOrigin(r)
 }
 
 func (s server) exchangeTicket(w http.ResponseWriter, r *http.Request) {
 	noStore(w)
-	if !sameOrigin(r) {
+	origin := s.browserOrigin(r, "")
+	if origin == "" || r.Header.Get("Origin") != origin {
 		fail(w, board.ErrForbidden)
 		return
 	}
@@ -135,7 +154,7 @@ func (s server) exchangeTicket(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input) {
 		return
 	}
-	secret, session, err := s.service.ExchangeHumanTicket(r.Context(), input.Ticket, reviewOrigin(r))
+	secret, session, err := s.service.ExchangeHumanTicket(r.Context(), input.Ticket, origin)
 	if err != nil {
 		fail(w, err)
 		return
@@ -143,7 +162,7 @@ func (s server) exchangeTicket(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: secret, Path: prefix + "/", Expires: session.ExpiresAt,
 		MaxAge:   max(1, int(time.Until(session.ExpiresAt).Seconds())),
-		SameSite: http.SameSiteStrictMode, HttpOnly: true, Secure: strings.HasPrefix(reviewOrigin(r), "https://"),
+		SameSite: http.SameSiteStrictMode, HttpOnly: true, Secure: strings.HasPrefix(origin, "https://"),
 	})
 	reply(w, http.StatusCreated, session, nil)
 }
@@ -182,12 +201,20 @@ func MountDomainHandoff(mux *http.ServeMux, service *board.Service, verified fun
 
 func (s server) browserSession(r *http.Request) (board.Credential, board.HumanSession, error) {
 	cookie, err := r.Cookie(sessionCookie)
-	if err != nil || reviewOrigin(r) == "" {
+	if err != nil {
 		return board.Credential{}, board.HumanSession{}, board.ErrUnauthenticated
 	}
 	cred := board.BrowserSession(cookie.Value)
 	session, err := s.service.HumanSession(r.Context(), cred)
-	return cred, session, err
+	if err != nil {
+		return cred, session, err
+	}
+	origin := s.browserOrigin(r, session.Origin)
+	requestOrigin := r.Header.Get("Origin")
+	if origin == "" || (session.Origin != "" && session.Origin != origin) || (requestOrigin != "" && requestOrigin != origin) {
+		return cred, session, board.ErrForbidden
+	}
+	return cred, session, nil
 }
 
 func (s server) currentSession(w http.ResponseWriter, r *http.Request) {
@@ -201,14 +228,14 @@ func (s server) browserCredential(r *http.Request) (board.Credential, error) {
 	if err != nil {
 		return cred, err
 	}
-	return cred, checkBrowserRequest(r, session)
+	return cred, s.checkBrowserRequest(r, session)
 }
 
-func checkBrowserRequest(r *http.Request, session board.HumanSession) error {
+func (s server) checkBrowserRequest(r *http.Request, session board.HumanSession) error {
 	csrf := r.Header.Get("X-CSRF-Token")
 	mutation := r.Method != http.MethodGet && r.Method != http.MethodHead
 	validCSRF := subtle.ConstantTimeCompare([]byte(csrf), []byte(session.CSRF)) == 1
-	if mutation && (!sameOrigin(r) || !validCSRF) {
+	if mutation && (r.Header.Get("Origin") != s.browserOrigin(r, session.Origin) || !validCSRF) {
 		return board.ErrForbidden
 	}
 	if !mutation && csrf != "" && !validCSRF {

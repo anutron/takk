@@ -12,7 +12,7 @@ import (
 	"time"
 )
 
-// Each cursor covers one board. The sequence is a durable SQLite event ID,
+// The sequence is a durable SQLite event ID,
 // independent of timestamps and acknowledgment.
 func makeCursor(boardID, sequence int64) string {
 	var raw [16]byte
@@ -35,6 +35,31 @@ func parseCursor(cursor string) (boardID, sequence int64, err error) {
 		return 0, 0, ErrInvalid
 	}
 	return boardID, sequence, nil
+}
+
+// A cross-board cursor remembers the retention floor observed at the start
+// of the scan so old gaps don't interrupt paging through retained events.
+func makeCrossBoardCursor(sequence, floor int64) string {
+	var raw [24]byte
+	binary.BigEndian.PutUint64(raw[8:16], uint64(sequence))
+	binary.BigEndian.PutUint64(raw[16:], uint64(floor))
+	return base64.RawURLEncoding.EncodeToString(raw[:])
+}
+
+func parseCrossBoardCursor(cursor string) (sequence, floor int64, err error) {
+	if len(cursor) != 32 {
+		return 0, 0, ErrInvalid
+	}
+	raw, err := base64.RawURLEncoding.Strict().DecodeString(cursor)
+	if err != nil || binary.BigEndian.Uint64(raw[:8]) != 0 {
+		return 0, 0, ErrInvalid
+	}
+	sequence = int64(binary.BigEndian.Uint64(raw[8:16]))
+	floor = int64(binary.BigEndian.Uint64(raw[16:]))
+	if sequence < 0 || floor < 0 {
+		return 0, 0, ErrInvalid
+	}
+	return sequence, floor, nil
 }
 
 func (s *Service) emit(ctx context.Context, tx *sql.Tx, i Item, op string, now time.Time) error {
@@ -92,25 +117,49 @@ func (s *Service) PruneEvents(ctx context.Context, cursor string) error {
 
 func (s *Service) Events(ctx context.Context, cred Credential, boardID int64, cursor string, limit int) (EventPage, error) {
 	return authorized(ctx, s, cred, GrantRead, func(tx *sql.Tx, a access) (EventPage, error) {
-		b, err := s.boardFor(ctx, tx, a, boardID)
+		var head, floor int64
+		const accessible = ` FROM boards b WHERE (?=0 OR b.id=?)` + boardAccess
+		args, err := s.deliveryScope(ctx, tx, a, boardID)
 		if err != nil {
 			return EventPage{}, err
 		}
-		var sequence int64
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(b.event_head),0),COALESCE(MAX(b.event_floor),0)`+accessible,
+			args...).Scan(&head, &floor); err != nil {
+			return EventPage{}, err
+		}
+		sequence, knownFloor := int64(0), floor
 		if cursor != "" {
-			var id int64
-			id, sequence, err = parseCursor(cursor)
-			if err != nil || id != boardID || sequence > b.head {
-				return EventPage{}, ErrInvalid
+			if boardID == 0 {
+				sequence, knownFloor, err = parseCrossBoardCursor(cursor)
+			} else {
+				var id int64
+				id, sequence, err = parseCursor(cursor)
+				if err == nil && (id != boardID || sequence > head) {
+					err = ErrInvalid
+				}
+			}
+			if err != nil {
+				return EventPage{}, err
 			}
 		}
-		out := EventPage{Events: []Event{}, Cursor: makeCursor(boardID, sequence)}
-		if sequence < b.floor {
+		out := EventPage{Events: []Event{}}
+		cursorFor := func(id int64) string {
+			if boardID == 0 {
+				return makeCrossBoardCursor(id, max(knownFloor, floor))
+			}
+			return makeCursor(boardID, id)
+		}
+		out.Cursor = cursorFor(sequence)
+		if sequence < floor && (boardID != 0 || knownFloor < floor) {
 			out.Resnapshot = true
+			if boardID == 0 {
+				out.Cursor = cursorFor(head)
+			}
 			return out, nil
 		}
 		limit = pageLimit(limit)
-		rows, err := tx.QueryContext(ctx, `SELECT id,item_id,revision,operation,at FROM events WHERE board_id=? AND id>? ORDER BY id LIMIT ?`, boardID, sequence, limit+1)
+		rows, err := tx.QueryContext(ctx, `SELECT id,board_id,item_id,revision,operation,at FROM events
+			WHERE board_id IN (SELECT b.id`+accessible+`) AND id>? ORDER BY id LIMIT ?`, append(args, sequence, limit+1)...)
 		if err != nil {
 			return EventPage{}, err
 		}
@@ -120,9 +169,9 @@ func (s *Service) Events(ctx context.Context, cred Credential, boardID int64, cu
 				out.More = true
 				break
 			}
-			e := Event{BoardID: boardID}
+			var e Event
 			var at string
-			if err := rows.Scan(&e.ID, &e.ItemID, &e.Revision, &e.Operation, &at); err != nil {
+			if err := rows.Scan(&e.ID, &e.BoardID, &e.ItemID, &e.Revision, &e.Operation, &at); err != nil {
 				return EventPage{}, err
 			}
 			e.At, err = time.Parse(time.RFC3339Nano, at)
@@ -130,10 +179,21 @@ func (s *Service) Events(ctx context.Context, cred Credential, boardID int64, cu
 				return EventPage{}, err
 			}
 			out.Events = append(out.Events, e)
-			out.Cursor = makeCursor(boardID, e.ID)
+			out.Cursor = cursorFor(e.ID)
 		}
 		return out, rows.Err()
 	})
+}
+
+func (s *Service) deliveryScope(ctx context.Context, tx *sql.Tx, a access, boardID int64) ([]any, error) {
+	if boardID == 0 {
+		if !a.isIntegration() {
+			return nil, ErrInvalid
+		}
+	} else if _, err := s.boardFor(ctx, tx, a, boardID); err != nil {
+		return nil, err
+	}
+	return append([]any{boardID, boardID}, s.boardArgs(a)...), nil
 }
 
 // WaitEvents polls without holding a transaction while waiting. It repeats the
@@ -203,11 +263,14 @@ func writeNotice(ctx context.Context, tx *sql.Tx, boardID int64, feedback []acce
 
 func (s *Service) Inbox(ctx context.Context, cred Credential, boardID int64, limit int) ([]Notice, error) {
 	return authorized(ctx, s, cred, GrantInbox, func(tx *sql.Tx, a access) ([]Notice, error) {
-		if _, err := s.boardFor(ctx, tx, a, boardID); err != nil {
+		scope, err := s.deliveryScope(ctx, tx, a, boardID)
+		if err != nil {
 			return nil, err
 		}
+		args := append([]any{a.ID}, scope...)
 		rows, err := tx.QueryContext(ctx, `SELECT r.payload, r.wake_claim IS NOT NULL FROM notice_recipients r JOIN notices n ON n.id=r.notice_id
-			WHERE r.recipient=? AND n.board_id=? AND r.acked=0 ORDER BY n.id LIMIT ?`, a.ID, boardID, pageLimit(limit))
+			JOIN boards b ON b.id=n.board_id WHERE r.recipient=? AND r.acked=0 AND (?=0 OR b.id=?)`+boardAccess+
+			` ORDER BY n.id LIMIT ?`, append(args, pageLimit(limit))...)
 		if err != nil {
 			return nil, err
 		}
@@ -226,7 +289,32 @@ func (s *Service) Inbox(ctx context.Context, cred Credential, boardID int64, lim
 			notice.WakeClaimed = claimed
 			out = append(out, notice)
 		}
-		return out, rows.Err()
+		if err := rows.Close(); err != nil {
+			return nil, err
+		}
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+		for _, notice := range out {
+			for index := range notice.Feedback {
+				ref := &notice.Feedback[index]
+				if ref.Actor != "" {
+					continue
+				}
+				// Notices queued before actor names were recorded can recover
+				// the original actor principal from the accompanying receipt.
+				err := tx.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(p.display_name,''),p.id,?)
+					FROM receipts r LEFT JOIN principals p ON p.id=json_extract(r.payload,'$.actor')
+					WHERE r.board_id=? AND r.actor_id=? AND r.action_id=?`,
+					ref.PrincipalID, notice.BoardID, ref.PrincipalID, ref.ActionID).Scan(&ref.Actor)
+				if errors.Is(err, sql.ErrNoRows) {
+					ref.Actor = ref.PrincipalID
+				} else if err != nil {
+					return nil, err
+				}
+			}
+		}
+		return out, nil
 	})
 }
 
@@ -267,7 +355,8 @@ func (s *Service) SetWakeClaim(ctx context.Context, cred Credential, boardID int
 
 func (s *Service) Acknowledge(ctx context.Context, cred Credential, boardID int64, ids []int64) (int, error) {
 	return authorized(ctx, s, cred, GrantInbox, func(tx *sql.Tx, a access) (int, error) {
-		if _, err := s.boardFor(ctx, tx, a, boardID); err != nil {
+		scope, err := s.deliveryScope(ctx, tx, a, boardID)
+		if err != nil {
 			return 0, err
 		}
 		if len(ids) == 0 || len(ids) > 200 {
@@ -278,8 +367,10 @@ func (s *Service) Acknowledge(ctx context.Context, cred Credential, boardID int6
 			if id <= 0 {
 				return 0, ErrInvalid
 			}
+			args := append([]any{id, a.ID, id}, scope...)
 			res, err := tx.ExecContext(ctx, `UPDATE notice_recipients SET acked=1 WHERE notice_id=? AND recipient=? AND acked=0
-				AND EXISTS(SELECT 1 FROM notices WHERE id=? AND board_id=?)`, id, a.ID, id, boardID)
+				AND EXISTS(SELECT 1 FROM notices n JOIN boards b ON b.id=n.board_id WHERE n.id=? AND (?=0 OR b.id=?)`+
+				boardAccess+`)`, args...)
 			if err != nil {
 				return 0, err
 			}

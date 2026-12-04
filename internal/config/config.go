@@ -20,6 +20,7 @@ type Config struct {
 	Board          Ownership `toml:"board"`
 	Kinds          []string  `toml:"kinds"`
 	EventRetention int       `toml:"event_retention"`
+	TrustedOrigins []string  `toml:"trusted_origins"`
 	TLSCertFile    string    `toml:"tls_cert_file"`
 	TLSKeyFile     string    `toml:"tls_key_file"`
 	Setup          Setup     `toml:"setup"`
@@ -152,5 +153,6 @@ func (c Config) UsesDomain() bool {
 }
 func (c Config) Settings() board.Settings {
 	return board.Settings{Mode: c.Board.Mode, Namespace: c.Board.Namespace, Name: c.Board.Name,
-		AllowOverride: c.Board.AllowOverride, EnabledKinds: c.Kinds, EventRetention: c.EventRetention}
+		AllowOverride: c.Board.AllowOverride, EnabledKinds: c.Kinds, EventRetention: c.EventRetention,
+		TrustedOrigins: c.TrustedOrigins}
 }

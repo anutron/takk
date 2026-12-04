@@ -92,6 +92,10 @@ func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a access, board
 		return out, nil, err
 	}
 	// Quotes are derived output. Do not accept client-invented feedback.
+	var actorName string
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(NULLIF(display_name,''),id) FROM principals WHERE id=?`, actor).Scan(&actorName); err != nil {
+		return out, nil, err
+	}
 	for _, annotation := range response.Annotations {
 		if annotation.Quote != "" || annotation.QuoteTruncated {
 			return reject(out, ErrInvalid)
@@ -178,6 +182,7 @@ func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a access, board
 		if i.Terminal {
 			result = "resolved"
 			i.Outcome, i.Choice, i.Note = response.Action, response.Choice, response.Note
+			i.ResolvedBy = actorName
 		}
 		setAttention(&i, k)
 		if err := s.saveItem(ctx, tx, i, response.ExpectedRevision, response.Action, now); err != nil {
@@ -200,7 +205,7 @@ func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a access, board
 	if tr.Feedback == FeedbackSilent || i.AuthorPrincipal == onboardingPrincipal {
 		return out, nil, nil
 	}
-	ref := ReceiptRef{ActionID: response.ActionID, Action: response.Action, PrincipalID: a.ID, ItemID: i.ID, Result: result}
+	ref := ReceiptRef{ActionID: response.ActionID, Action: response.Action, PrincipalID: a.ID, Actor: actorName, ItemID: i.ID, Result: result}
 	return out, &acceptedFeedback{recipient: i.Assignee, ref: ref, subject: i.Subject, note: response.Note}, nil
 }
 
@@ -253,7 +258,11 @@ func readReceipt(ctx context.Context, tx *sql.Tx, boardID int64, principalID, ac
 	var receipt Receipt
 	var raw string
 	var fingerprint []byte
-	err := tx.QueryRowContext(ctx, `SELECT fingerprint,payload FROM receipts WHERE board_id=? AND actor_id=? AND action_id=?`, boardID, principalID, actionID).Scan(&fingerprint, &raw)
+	err := tx.QueryRowContext(ctx, `WITH matches AS (
+		SELECT fingerprint,payload,board_id,actor_id,action_id FROM receipts
+		UNION ALL SELECT fingerprint,payload,board_id,actor_id,action_id FROM imported_receipts
+	) SELECT fingerprint,payload FROM matches WHERE board_id=? AND actor_id=? AND action_id=?`,
+		boardID, principalID, actionID).Scan(&fingerprint, &raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return receipt, nil, ErrNotFound
 	}
@@ -286,7 +295,11 @@ func (s *Service) GetReceipt(ctx context.Context, cred Credential, boardID int64
 				return Receipt{}, ErrForbidden
 			}
 			var allowed bool
-			err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM receipts WHERE board_id=? AND actor_id=? AND action_id=? AND recipient=?)`, boardID, author, actionID, a.ID).Scan(&allowed)
+			err := tx.QueryRowContext(ctx, `WITH matches AS (
+				SELECT board_id,actor_id,action_id,recipient FROM receipts
+				UNION ALL SELECT board_id,actor_id,action_id,recipient FROM imported_receipts
+			) SELECT EXISTS(SELECT 1 FROM matches WHERE board_id=? AND actor_id=? AND action_id=? AND recipient=?)`,
+				boardID, author, actionID, a.ID).Scan(&allowed)
 			if err != nil {
 				return Receipt{}, err
 			}

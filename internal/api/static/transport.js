@@ -61,7 +61,7 @@ globalThis.DecideAPI = (() => {
     let after = 0;
     do {
       const page = await api('/boards?limit=100&after_id=' + after);
-      roster.push(...(page.boards || []));
+      roster.push(...(page.boards || []).filter(board => !board.hidden));
       after = page.next_id;
     } while (after);
     if (roster.some(board => Number.isFinite(board.sort_order))) {
@@ -83,8 +83,8 @@ globalThis.DecideAPI = (() => {
         const tab = category(kind);
         open[tab] = (open[tab] || 0) + count.open;
       }
-      const { name, parent_board_id, mode } = roster[index];
-      rows.push({ board_id: role, name, parent_board_id, mode, open, deferred: counts.deferred, closed: counts.closed });
+      const { name, title, parent_board_id, mode } = roster[index];
+      rows.push({ board_id: role, name: title || name, parent_board_id, mode, open, deferred: counts.deferred, closed: counts.closed });
       cursors.set(role, cursor);
     }
     return {

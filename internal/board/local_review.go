@@ -59,7 +59,7 @@ func (s *Service) PrepareDemo(ctx context.Context, agent, human Credential) (Boa
 		}
 		b, err = scanBoard(tx.QueryRowContext(ctx, `INSERT INTO boards(namespace,mode,ownership_key,name,owner,kinds)
 			VALUES(?,?,?,'Demo board',?,'["decision","fyi","action","todo"]')
-			RETURNING id,name,mode,owner,ownership_key,kinds,event_head,event_floor`, s.settings().Namespace, demoMode, reviewer.ID, reviewer.ID))
+			RETURNING `+boardColumns, s.settings().Namespace, demoMode, reviewer.ID, reviewer.ID))
 		if err != nil {
 			return result{}, err
 		}

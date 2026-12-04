@@ -18,6 +18,23 @@ func (c *Client) CreateBoard(ctx context.Context, input CreateBoardRequest) (Boa
 	return call[Board](ctx, c, http.MethodPost, "/boards", nil, input)
 }
 
+func (c *Client) UpdateBoard(ctx context.Context, id int64, patch BoardPatch) (Board, error) {
+	return call[Board](ctx, c, http.MethodPatch, boardPath(id), nil, patch)
+}
+
+// BoardCounts returns counts for all accessible boards when ids is empty.
+func (c *Client) BoardCounts(ctx context.Context, ids []int64) (BoardCountsResult, error) {
+	return call[BoardCountsResult](ctx, c, http.MethodPost, "/boards/counts", nil, struct {
+		BoardIDs []int64 `json:"board_ids"`
+	}{ids})
+}
+
+func (c *Client) ImportItems(ctx context.Context, items []ImportItem) (ImportItemsResult, error) {
+	return call[ImportItemsResult](ctx, c, http.MethodPost, "/items/import", nil, struct {
+		Items []ImportItem `json:"items"`
+	}{items})
+}
+
 func (c *Client) ResolveBoard(ctx context.Context, id int64) (Board, error) {
 	return call[Board](ctx, c, http.MethodPost, "/boards/resolve", nil, BoardSelection{id})
 }

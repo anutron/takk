@@ -11,8 +11,10 @@ use `Cache-Control: no-store`. Errors are objects with `code` and `message`.
 | --- | --- |
 | `GET /boards` | `after_id`, `limit`. Returns `{boards, next_id?}`. |
 | `POST /boards/resolve` | `{}` resolves the caller's default or selected board. `{board_id}` resolves an explicit board. Returns the board. |
-| `POST /boards` | `{name, select_for_session?}`. Returns the created board with status 201. |
-| `GET /boards/{board}` | Returns the board's `id`, `name`, `mode`, and `owner`. |
+| `POST /boards` | `{name, select_for_session?, external_key?}`. With a key, an administrator or integration creates or retrieves the board in the current namespace. Returns status 201. |
+| `GET /boards/{board}` | Returns identity and ownership plus `external_key`, `parent_board_id`, `title`, `sort_order`, and `hidden`. |
+| `PATCH /boards/{board}` | Administrators and integrations with board management access can update metadata. An empty external key clears it and a zero parent ID clears the parent. |
+| `POST /boards/counts` | `{board_ids?}`. Returns `{boards}` with a `board_id` and counts per board. Omit the list to count all accessible boards. |
 | `PUT /boards/selection` | `{board_id}` changes the caller's session selection. Zero clears it. Returns 204. |
 | `GET /boards/{board}/settings` | Returns `{kinds}`, the ordered list of enabled kind keys. |
 | `PATCH /boards/{board}/settings` | `{kinds}` replaces the enabled kind keys and returns the updated settings. |
@@ -31,6 +33,7 @@ use `Cache-Control: no-store`. Errors are objects with `code` and `message`.
 | `PATCH /items/{item}` | `{expected_revision, subject?, body?, fields?, actor?}`. A null field value removes the field. Returns the updated item. |
 | `PATCH /items/{item}/attention` | `{expected_revision, read}` marks read/unread, or `{expected_revision, deferred}` defers/restores. Returns the current item. |
 | `POST /items/{item}/migration` | `{expected_revision, kind_version, fields?}` migrates an item to the selected version of its kind. Returns the updated item. |
+| `POST /items/import` | Administrators submit `{items}` with up to 100 historical items in one transaction. Returns `{items}` in input order. |
 | `POST /boards/{board}/responses` | `{actions: [...]}` submits 1–16 actions. Returns `{results}` in input order. |
 | `GET /boards/{board}/receipts/{action}` | Recovers a receipt submitted by the caller, or one addressed to the caller when `author` is the submitting principal. |
 
@@ -40,6 +43,16 @@ next page can be empty. Item counts cover the whole board, including
 `open`, `deferred`, `closed`, `unread`, and `by_kind` breakdowns. With
 `include_definitions=true`, match each item's `kind` and `kind_version` to
 a definition's `key` and `version` in that page.
+
+Kind fields marked `integration_only` require an administrator or integration
+for writes. A `json` field supports up to 64 KiB of structured data.
+
+Imported items supply their original positive `id`, `board_id`, pinned
+`kind_version`, and other historical item fields. Use the state from the
+pinned kind, such as `resolved` for a finished preset decision, and
+store the original result in `outcome`. Include any historical annotations
+and receipts. An exact retry returns the current item. A conflicting ID returns
+HTTP 409 with the ID in the message. Imports create no events or notices.
 
 Each batch action carries `action_id`, `item_id`, `expected_revision`, and
 `action`, plus optional `choice`, `note`, `annotations`, and integration
@@ -58,15 +71,18 @@ return HTTP 200 with mixed outcomes. Each accepted result includes a
 
 | Method and path | Input and result |
 | --- | --- |
-| `GET /events` | `board_id`, optional `cursor`, `limit`, and `wait_ms` (0–30,000). Returns `{events, cursor, more, resnapshot}`. |
-| `GET /inbox` | `board_id` and optional `limit`. Returns `{notices}` for the authenticated recipient. |
-| `POST /inbox/ack` | `{board_id, notice_ids}`. Returns `{acknowledged}` with the number newly acknowledged. |
+| `GET /events` | `board_id`, optional `cursor`, `limit`, and `wait_ms` (0–30,000). Administrators and integrations can omit `board_id` for a cross-board stream. Returns `{events, cursor, more, resnapshot}`. |
+| `GET /inbox` | `board_id` and optional `limit`. Administrators and integrations can omit `board_id` to read their notices across accessible boards. Feedback includes the actor's display name. |
+| `POST /inbox/ack` | `{board_id?, notice_ids}`. Administrators and integrations can omit the board to acknowledge across accessible boards. Returns `{acknowledged}`. |
 | `POST /inbox/wake-claim` | `{board_id, notice_ids, claim, release?}`. Returns `{changed}` with the number claimed or released by this attempt. |
 
 Start with a board item snapshot and pass its cursor to `/events`.
 Process event IDs idempotently and continue from each returned cursor.
 If `resnapshot` is true, fetch a fresh item snapshot. Use the inbox to recover
 durable answers and comments, and acknowledge each notice after handling it.
+Cross-board event calls start without a cursor. Keep their cursors separate
+from single-board cursors. After rebuilding state for a cross-board gap, resume
+with the cursor returned alongside `resnapshot`.
 The mod claims pending notices before a wake, and a claimed notice carries
 `wake_claimed: true` until released or acknowledged. The claim is a unique
 attempt identifier. Release it only if the hint definitely did not enter the
@@ -77,7 +93,7 @@ session.
 | Method and path | Input and result |
 | --- | --- |
 | `POST /agent-sessions` | Unrestricted administrators supply `{principal_id, board_id, ttl_seconds}` for a registered agent. TTL is 1–86,400 seconds. Returns `{token, token_id, expires_at}` with status 201. |
-| `POST /human-tickets` | A human supplies `{board_ids}` for up to 32 accessible boards. An unrestricted administrator additionally specifies a registered human's `principal_id`. Returns `{ticket}` with status 201. |
+| `POST /human-tickets` | A human supplies `{board_ids, return_link?}` for up to 256 accessible boards by default. An unrestricted administrator also supplies a registered human's `principal_id`. The optional link takes `{url, label}`. Returns `{ticket}` with status 201. |
 | `POST /human-sessions` | The page sends `{ticket}` with the same-origin `Origin` header. Exchange returns a board-scoped, HTTP-only cookie and `{principal_id, csrf, can_respond, expires_at}` with status 201. |
 | `GET /human-sessions/current` | Returns the browser session metadata for the current cookie. |
 
@@ -88,3 +104,10 @@ The review session expires within eight hours and inherits the issuing
 credential's earlier expiry or revocation. Cookie-authenticated mutations
 require the same-origin `Origin` and `X-CSRF-Token` headers. Every board
 operation still checks the reviewer's current membership and grants.
+
+Set `trusted_origins` in the standalone TOML file or
+`embed.Options.TrustedOrigins` to the public HTTP(S) origins of a reverse
+proxy serving `/decide`, its assets and the human-session API paths. Have the
+proxy preserve the public Host or supply `X-Forwarded-Host` and
+`X-Forwarded-Proto` from its request metadata. The cookie uses the API path
+and is marked Secure when the public origin uses HTTPS.

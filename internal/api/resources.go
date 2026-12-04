@@ -29,14 +29,50 @@ func (s server) listBoards(r request) {
 
 func (s server) createBoard(r request) {
 	var input struct {
-		Name   string `json:"name"`
-		Select bool   `json:"select_for_session"`
+		Name        string `json:"name"`
+		Select      bool   `json:"select_for_session"`
+		ExternalKey string `json:"external_key"`
 	}
 	if !r.read(&input) {
 		return
 	}
-	b, err := s.service.CreateBoard(r.Context(), r.cred, input.Name, input.Select)
+	b, err := s.service.CreateBoardByKey(r.Context(), r.cred, input.Name, input.Select, input.ExternalKey)
 	reply(r.ResponseWriter, http.StatusCreated, b, err)
+}
+
+func (s server) updateBoard(r request) {
+	var input board.BoardPatch
+	if !r.read(&input) {
+		return
+	}
+	updated, err := s.service.UpdateBoard(r.Context(), r.cred, r.id, input)
+	reply(r.ResponseWriter, http.StatusOK, updated, err)
+}
+
+func (s server) boardCounts(r request) {
+	var input struct {
+		BoardIDs []int64 `json:"board_ids"`
+	}
+	if !r.read(&input) {
+		return
+	}
+	counts, err := s.service.BoardCounts(r.Context(), r.cred, input.BoardIDs)
+	reply(r.ResponseWriter, http.StatusOK, struct {
+		Boards []board.BoardCount `json:"boards"`
+	}{counts}, err)
+}
+
+func (s server) importItems(r request) {
+	var input struct {
+		Items []board.ImportItem `json:"items"`
+	}
+	if !r.read(&input) {
+		return
+	}
+	items, err := s.service.ImportItems(r.Context(), r.cred, input.Items)
+	reply(r.ResponseWriter, http.StatusOK, struct {
+		Items []board.Item `json:"items"`
+	}{items}, err)
 }
 
 func (s server) resolveBoard(r request) {
@@ -239,7 +275,6 @@ func (s server) events(r request) {
 	cursor := q.get("cursor")
 	limit := int(q.number("limit", 50, 1, 100))
 	wait := time.Duration(q.number("wait_ms", 0, 0, 30_000)) * time.Millisecond
-	q.invalid = q.invalid || id == 0
 	if !q.valid(r.ResponseWriter) {
 		return
 	}
@@ -251,7 +286,6 @@ func (s server) inbox(r request) {
 	q := r.query()
 	id := q.number("board_id", 0, 1, math.MaxInt64)
 	limit := int(q.number("limit", 50, 1, 100))
-	q.invalid = q.invalid || id == 0
 	if !q.valid(r.ResponseWriter) {
 		return
 	}

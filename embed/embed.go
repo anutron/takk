@@ -71,12 +71,21 @@ type Options struct {
 	RedirectRoot bool
 	Logger       *slog.Logger
 
-	// TrustedOrigins is reserved for configuring proxied browser sessions.
+	// TrustedOrigins lists HTTP(S) origins where a reverse proxy serves Decide.
 	TrustedOrigins []string
+	// HumanSessionBoardLimit overrides the default of 256 boards per ticket.
+	HumanSessionBoardLimit int
 }
 
 // New opens the data directory and constructs the HTTP handler. Its context
 // applies to startup, and each request uses its own context.
 func New(ctx context.Context, options Options) (*Server, error) {
-	return server.New(ctx, options.DataDir, options.Settings, options.RedirectRoot, Version, options.Logger)
+	settings := options.Settings
+	if options.TrustedOrigins != nil {
+		settings.TrustedOrigins = options.TrustedOrigins
+	}
+	if options.HumanSessionBoardLimit != 0 {
+		settings.HumanSessionBoardLimit = options.HumanSessionBoardLimit
+	}
+	return server.New(ctx, options.DataDir, settings, options.RedirectRoot, Version, options.Logger)
 }
