@@ -51,6 +51,8 @@ func runServerWithSetup(ctx context.Context, cfg config.Config, service *board.S
 			return err
 		}
 	}
+	settings := newServerSettings(cfg, service, setup)
+	api.MountSettings(mux, service, localReviewer.ID, settings)
 	if err := cfg.ValidateListener(); err != nil {
 		return err
 	}
@@ -83,7 +85,7 @@ func runServerWithSetup(ctx context.Context, cfg config.Config, service *board.S
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			watchOnboarding(ctx, service, cfg, setup, instance)
+			watchOnboarding(ctx, settings, instance)
 		}()
 		defer func() { stop(); <-done }()
 	}

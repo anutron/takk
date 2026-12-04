@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 )
 
 // SetupDomainCommands contains the remaining manual steps. An empty command
@@ -12,6 +13,63 @@ type SetupDomainCommands struct {
 	Install  string
 	Resolver string
 	Launch   string
+}
+
+// ApplySetupSettings shares the setup board and custom-kind behavior with the
+// onboarding cards. Save runs after the database changes have been staged.
+func (s *Service) ApplySetupSettings(ctx context.Context, domain *bool, kinds []string, save func() error) error {
+	_, err := transact(ctx, s.db, func(tx *sql.Tx) (bool, error) {
+		if kinds != nil {
+			if err := s.addSetupKinds(ctx, tx, kinds); err != nil {
+				return false, err
+			}
+		}
+		if domain != nil {
+			b, err := s.setupBoard(ctx, tx)
+			if errors.Is(err, sql.ErrNoRows) {
+				return false, ErrNotFound
+			}
+			if err != nil {
+				return false, err
+			}
+			if err := s.setSetupDomain(ctx, tx, b.ID, *domain); err != nil {
+				return false, err
+			}
+		}
+		return true, save()
+	})
+	return err
+}
+
+func (s *Service) setSetupDomain(ctx context.Context, tx *sql.Tx, boardID int64, enabled bool) error {
+	if enabled {
+		_, err := tx.ExecContext(ctx, `UPDATE onboarding SET domain_todos=COALESCE(domain_todos,'null') WHERE board_id=?`, boardID)
+		return err
+	}
+	var stored sql.NullString
+	var legacy sql.NullInt64
+	if err := tx.QueryRowContext(ctx, `SELECT domain_todos,domain_item_id FROM onboarding WHERE board_id=?`, boardID).Scan(&stored, &legacy); err != nil {
+		return err
+	}
+	var todos map[string]int64
+	if stored.Valid {
+		if err := json.Unmarshal([]byte(stored.String), &todos); err != nil {
+			return err
+		}
+	}
+	if legacy.Valid {
+		if todos == nil {
+			todos = make(map[string]int64)
+		}
+		todos["legacy"] = legacy.Int64
+	}
+	for _, id := range todos {
+		if err := s.resolveSetupItem(ctx, tx, boardID, id, "The board is set to open on localhost."); err != nil {
+			return err
+		}
+	}
+	_, err := tx.ExecContext(ctx, `UPDATE onboarding SET domain_todos=NULL,domain_item_id=NULL WHERE board_id=?`, boardID)
+	return err
 }
 
 // ReconcileSetupDomain creates the missing todos once and closes them as their

@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>Settings · {{brandName}}</title>
+  <link rel="stylesheet" href="/decide/style.css">
+  <link rel="stylesheet" href="/settings/settings.css">
+  <script defer src="/decide/transport.js"></script>
+  <script defer src="/settings/settings.js"></script>
+</head>
+<body class="settings-page">
+  <header class="bar">
+    <div class="bar-in wrap">
+      <a class="brand" href="/decide"><span class="brand-mark" aria-hidden="true">{{brandMark}}</span>{{brandName}}</a>
+      <div class="bar-tools"><a id="settings-back" class="btn ghost" href="/decide">Back to Decide</a></div>
+    </div>
+  </header>
+  <main class="settings-main wrap">
+    <div class="lede"><h1>Settings</h1></div>
+    <p id="settings-status" role="status">Loading settings…</p>
+    <form id="settings-form" hidden>
+      <div id="settings-fields"></div>
+      <aside id="domain-status" class="settings-notice" hidden>
+        <strong>Domain setup in progress</strong>
+        <p><a id="domain-board" class="clear" href="/decide">Open Getting started</a> for any remaining puma-dev steps.</p>
+      </aside>
+      <aside id="domain-ready" class="settings-notice" hidden>
+        <button id="domain-handoff" class="btn" type="button">Open on the new address</button>
+      </aside>
+      <aside id="restart-status" class="settings-notice" hidden>
+        <strong>Restart needed</strong>
+        <p id="restart-message"></p>
+        <code id="restart-command"></code>
+      </aside>
+      <div class="settings-actions">
+        <button class="btn primary" type="submit" disabled>Save changes</button>
+        <button class="btn ghost" type="reset" disabled>Discard changes</button>
+      </div>
+    </form>
+  </main>
+</body>
+</html>

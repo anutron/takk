@@ -1,0 +1,64 @@
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"testing"
+	"time"
+
+	"github.com/argus-foundry/takk/internal/board"
+)
+
+type testSettings struct{ writes int }
+
+func (*testSettings) Read(context.Context) (SettingsView, error) {
+	return SettingsView{}, nil
+}
+
+func (s *testSettings) Update(_ context.Context, changes map[string]json.RawMessage) (SettingsView, error) {
+	if string(changes["setup.wake"]) != "false" {
+		return SettingsView{}, board.ErrInvalid
+	}
+	s.writes++
+	return SettingsView{}, nil
+}
+
+func TestSettingsRequiresOwnerBrowserSession(t *testing.T) {
+	f := setup(t)
+	ctx := t.Context()
+	backend := &testSettings{}
+	MountSettings(f.mux, f.service, "owner", backend)
+	const path = "/api/v1/settings"
+	const origin = "http://127.0.0.1:7337"
+	f.call(t, "GET", path, 401, nil, nil)
+	f.call(t, "GET", path, 401, nil, bearer(f.admin))
+
+	login := func(id string, token board.Credential) map[string]string {
+		b := must(f.service.PrepareOnboarding(ctx, token))
+		ticket := must(f.service.MintHumanTicket(ctx, token, id, []int64{b.ID}))
+		response := f.call(t, "POST", "/api/v1/human-sessions", http.StatusCreated,
+			map[string]string{"ticket": ticket}, map[string]string{"Origin": origin})
+		return map[string]string{"Cookie": response.Result().Cookies()[0].String(),
+			"X-CSRF-Token": decode[board.HumanSession](t, response.Body).CSRF, "Origin": origin}
+	}
+	visitor := login("human", board.Bearer(f.human))
+	f.call(t, "GET", path, 403, nil, visitor)
+	// This fixture has one setup board. Use a separate fixture for the owner.
+	f = setup(t)
+	MountSettings(f.mux, f.service, "owner", backend)
+	owner := must(f.service.CreateToken(ctx, board.Principal{
+		ID: "owner", Role: board.Human, Grants: board.GrantRead | board.GrantRespond,
+	}, time.Time{}, 0))
+	headers := login("owner", board.Bearer(owner.Secret))
+	update := map[string]any{"setup.wake": false}
+	f.call(t, "GET", path, 200, nil, headers)
+	f.call(t, "PATCH", path, 403, update, map[string]string{"Cookie": headers["Cookie"], "Origin": origin})
+	f.call(t, "PATCH", path, 403, update, map[string]string{
+		"Cookie": headers["Cookie"], "Origin": "https://different.example", "X-CSRF-Token": headers["X-CSRF-Token"]})
+	f.call(t, "PATCH", path, 400, map[string]bool{"setup.wake": true}, headers)
+	f.call(t, "PATCH", path, 200, update, headers)
+	if backend.writes != 1 {
+		t.Fatalf("settings writes = %d", backend.writes)
+	}
+}

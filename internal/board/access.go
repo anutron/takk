@@ -77,8 +77,12 @@ func (settings Settings) Validate() error {
 	if !validText(settings.Namespace, 128, true) || settings.EventRetention < 0 {
 		return ErrInvalid
 	}
-	if !validKindList(settings.EnabledKinds) {
-		return ErrInvalid
+	return ValidateKindKeys(settings.EnabledKinds)
+}
+
+func ValidateKindKeys(keys []string) error {
+	if !validKindList(keys) {
+		return fmt.Errorf("%w: enter unique preset kinds or custom kinds as namespace/name", ErrInvalid)
 	}
 	return nil
 }

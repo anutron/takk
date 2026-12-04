@@ -29,6 +29,7 @@ var setupActor = access{Principal: Principal{ID: onboardingPrincipal, Role: Inte
 // SetupPreferences contains only settings exposed by the setup cards.
 type SetupPreferences struct {
 	Address       string
+	DomainActive  bool
 	LocalURL      string
 	DomainURL     string
 	Mode          OwnershipMode
@@ -38,6 +39,7 @@ type SetupPreferences struct {
 	Wake          bool
 	OfferService  bool
 	KeepRunning   bool
+	Card          func(string, SetupPreferences) PostInput
 }
 
 func (s *Service) PrepareOnboarding(ctx context.Context, human Credential) (Board, error) {
@@ -106,11 +108,11 @@ func (s *Service) AdvanceOnboarding(ctx context.Context, preferences SetupPrefer
 			next = setupAddress
 		case setupAddress:
 			preferences.Address = item.Choice
-			if item.Choice == "domain" {
-				if _, err := tx.ExecContext(ctx, `UPDATE onboarding SET domain_todos='null' WHERE board_id=?`, b.ID); err != nil {
+			pendingDomain = item.Choice == "domain" && !preferences.DomainActive
+			if pendingDomain || item.Choice == "localhost" {
+				if err := s.setSetupDomain(ctx, tx, b.ID, pendingDomain); err != nil {
 					return false, err
 				}
-				pendingDomain = true
 			}
 			next = setupRouting
 		case setupRouting:
@@ -208,11 +210,11 @@ func validateSetupAnswer(i Item, response Response) error {
 		return ErrInvalid
 	}
 	switch i.Subject {
-	case routingQuestion:
+	case RoutingQuestion:
 		if response.Choice == "named" && !validText(strings.TrimSpace(response.Note), 128, true) {
 			return fmt.Errorf("%w: enter a board name of up to 128 bytes", ErrInvalid)
 		}
-	case kindsQuestion:
+	case KindsQuestion:
 		if response.Choice == "choose" {
 			keys := setupKindKeys(response.Note)
 			if len(keys) == 0 || !validKindList(keys) || setupCustomCount(keys) > 1 {

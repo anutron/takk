@@ -220,6 +220,10 @@ func serviceCommand(ctx context.Context, args []string, out, errOut io.Writer) e
 	flags := flag.NewFlagSet(brand.Name+" service "+name, flag.ContinueOnError)
 	flags.SetOutput(errOut)
 	dataDir := flags.String("data-dir", "", "data directory")
+	keepServing := false
+	if name == "uninstall" {
+		flags.BoolVar(&keepServing, "keep-serving", false, "continue running without the login service")
+	}
 	if err := flags.Parse(args[1:]); err != nil {
 		if errors.Is(err, flag.ErrHelp) {
 			return nil
@@ -256,7 +260,13 @@ func serviceCommand(ctx context.Context, args []string, out, errOut io.Writer) e
 		}
 		return err
 	}
-	return manageInstalledService(ctx, agent, dir, name, out)
+	if err := manageInstalledService(ctx, agent, dir, name, out); err != nil {
+		return err
+	}
+	if keepServing {
+		return lifecycleCommand(ctx, "start", []string{"--data-dir", dir}, out, errOut)
+	}
+	return nil
 }
 
 func manageInstalledService(ctx context.Context, agent *service.Agent, dir, name string, out io.Writer) error {

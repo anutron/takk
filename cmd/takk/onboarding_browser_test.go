@@ -82,7 +82,8 @@ func TestOnboardingInChromium(t *testing.T) {
 	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
 	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
 	t.Setenv(brand.EnvPrefix()+"CONFIG", "")
-	t.Setenv(brand.EnvPrefix()+"LISTEN_ADDRESS", "127.0.0.1")
+	t.Setenv(brand.EnvPrefix()+"LISTEN_ADDRESS", "")
+	t.Setenv(brand.EnvPrefix()+"PORT", "")
 
 	desktop := launchOnboardingBrowserFixture(t, root, home, fakeBin)
 	fixtures := map[string]any{
@@ -203,8 +204,9 @@ func launchOnboardingBrowserFixture(t *testing.T, root, home, fakeBin string) on
 	browserCheck(t, err)
 	address := socket.Addr().(*net.TCPAddr)
 	browserCheck(t, socket.Close())
-	t.Setenv(brand.EnvPrefix()+"PORT", strconv.Itoa(address.Port))
-	cfg, err := config.LoadFor(data)
+	cfg := config.Defaults(data)
+	cfg.Port = address.Port
+	_, err = ensureLocalConfig(cfg)
 	browserCheck(t, err)
 	ctx, cancel := context.WithCancel(context.Background())
 	service, closeDB, err := openBoardService(ctx, cfg)
