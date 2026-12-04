@@ -61,6 +61,17 @@ func TestIntegrationScopesAndRestrictedJSON(t *testing.T) {
 	if !events.More || len(events.Events) != 3 || more.More || len(more.Events) != 1 || more.Events[0].BoardID != second.ID {
 		t.Fatalf("cross-board replay = %+v, %+v", events, more)
 	}
+	head := decode[map[string]string](t, f.call(t, "GET", "/api/v1/events/head", 200, nil, integration).Body)
+	if len(head) != 1 || head["cursor"] != more.Cursor {
+		t.Fatalf("cross-board head included an out-of-scope board: %v, want %q", head, more.Cursor)
+	}
+	f.call(t, "GET", fmt.Sprintf("/api/v1/events/head?board_id=%d", private.ID), 403, nil, integration)
+	firstItems := fmt.Sprintf("/api/v1/boards/%d/items", first.ID)
+	history := decode[map[string]json.RawMessage](t, f.call(t, "GET", firstItems+"?order=recent_terminal", 200, nil, integration).Body)
+	if len(history) != 2 || history["cursor"] == nil || history["items"] == nil {
+		t.Fatalf("recent terminal response = %v", history)
+	}
+	f.call(t, "GET", privatePath+"/items?order=recent_terminal", 403, nil, integration)
 	secondPath := fmt.Sprintf("/api/v1/events?board_id=%d&limit=1", second.ID)
 	page := decode[board.EventPage](t, f.call(t, "GET", secondPath, 200, nil, integration).Body)
 	if err := f.service.PruneEvents(context.Background(), page.Cursor); err != nil {

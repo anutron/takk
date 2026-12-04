@@ -14,6 +14,11 @@ Takk releases use annotated semantic version tags, starting with `v0.1.0`, on co
 3. The release owner publishes the `v0.4.0` tag on the verified `main` commit in the canonical Go module repository, `github.com/argus-foundry/takk`. Verify resolution with `go mod download -json github.com/argus-foundry/takk@v0.4.0`.
 4. In Argus, run `make takk-bump VERSION=v0.4.0` and verify its pinned build loads Decide assets and opens or migrates its board database. Argus should use the released module without a local `replace` directive.
 
+## Upcoming API additions
+
+- Use `GET /api/v1/events/head` or Go `Client.EventsHead` to follow changes from the current event position.
+- Use `order=recent_terminal` with the items endpoint or Go `Client.ListItems` to page through finished items newest first and optionally exclude a kind.
+
 ## Host the service
 
 Call `embed.New` with the host's data directory and board settings. Pass the returned server as the `http.Server` handler. Stop serving requests before calling its `Close` method.

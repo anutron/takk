@@ -543,39 +543,19 @@ func (s *Service) List(ctx context.Context, cred Credential, boardID int64, filt
 		if err != nil {
 			return Snapshot{}, err
 		}
-		counts, err := countItems(ctx, tx, b.ID)
+		var out Snapshot
+		switch filter.Order {
+		case "":
+			if filter.PageCursor != "" || filter.ExcludeKind != "" {
+				return Snapshot{}, ErrInvalid
+			}
+			out, err = listItemsByID(ctx, tx, b, filter)
+		case OrderRecentTerminal:
+			out, err = listRecentTerminal(ctx, tx, b, filter)
+		default:
+			return Snapshot{}, ErrInvalid
+		}
 		if err != nil {
-			return Snapshot{}, err
-		}
-		out := Snapshot{Items: []Item{}, Counts: counts, Cursor: makeCursor(b.ID, b.head)}
-		limit := pageLimit(filter.Limit)
-		rows, err := tx.QueryContext(ctx, `SELECT payload FROM items WHERE board_id=? AND id>?
-			AND (?='' OR kind=?) AND (?='' OR state=?) AND (? OR terminal=0)
-			AND (? OR deferred=0 OR terminal=1) ORDER BY id LIMIT ?`, b.ID, filter.AfterID, filter.Kind, filter.Kind,
-			filter.State, filter.State, filter.IncludeClosed, filter.IncludeDeferred, limit+1)
-		if err != nil {
-			return Snapshot{}, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			if len(out.Items) == limit {
-				out.NextID = out.Items[limit-1].ID
-				break
-			}
-			var raw string
-			if err := rows.Scan(&raw); err != nil {
-				return Snapshot{}, err
-			}
-			i, err := decodeItem(raw)
-			if err != nil {
-				return Snapshot{}, err
-			}
-			out.Items = append(out.Items, i)
-		}
-		if err := rows.Close(); err != nil {
-			return Snapshot{}, err
-		}
-		if err := rows.Err(); err != nil {
 			return Snapshot{}, err
 		}
 		if filter.IncludeDefinitions {
@@ -599,6 +579,45 @@ func (s *Service) List(ctx context.Context, cred Credential, boardID int64, filt
 		}
 		return out, nil
 	})
+}
+
+func listItemsByID(ctx context.Context, tx *sql.Tx, b boardRecord, filter ListFilter) (Snapshot, error) {
+	counts, err := countItems(ctx, tx, b.ID)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	out := Snapshot{Items: []Item{}, Counts: counts, Cursor: makeCursor(b.ID, b.head)}
+	limit := pageLimit(filter.Limit)
+	rows, err := tx.QueryContext(ctx, `SELECT payload FROM items WHERE board_id=? AND id>?
+			AND (?='' OR kind=?) AND (?='' OR state=?) AND (? OR terminal=0)
+			AND (? OR deferred=0 OR terminal=1) ORDER BY id LIMIT ?`, b.ID, filter.AfterID, filter.Kind, filter.Kind,
+		filter.State, filter.State, filter.IncludeClosed, filter.IncludeDeferred, limit+1)
+	if err != nil {
+		return Snapshot{}, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		if len(out.Items) == limit {
+			out.NextID = out.Items[limit-1].ID
+			break
+		}
+		var raw string
+		if err := rows.Scan(&raw); err != nil {
+			return Snapshot{}, err
+		}
+		i, err := decodeItem(raw)
+		if err != nil {
+			return Snapshot{}, err
+		}
+		out.Items = append(out.Items, i)
+	}
+	if err := rows.Close(); err != nil {
+		return Snapshot{}, err
+	}
+	if err := rows.Err(); err != nil {
+		return Snapshot{}, err
+	}
+	return out, nil
 }
 
 func countItems(ctx context.Context, tx *sql.Tx, boardID int64) (Counts, error) {

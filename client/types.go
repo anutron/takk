@@ -20,7 +20,6 @@ type (
 	Item              = board.Item
 	PostInput         = board.PostInput
 	UpdateInput       = board.UpdateInput
-	ListFilter        = board.ListFilter
 	ItemCounts        = board.ItemCounts
 	Counts            = board.Counts
 	Snapshot          = board.Snapshot
@@ -48,6 +47,13 @@ type (
 	SettingField      = config.SettingField
 	SettingOption     = config.SettingOption
 )
+
+// ListFilter controls board item selection and pagination. Set Order to
+// OrderRecentTerminal for finished history in descending finish-time and ID order.
+type ListFilter = board.ListFilter
+
+// OrderRecentTerminal limits ListItems to finished items.
+const OrderRecentTerminal = board.OrderRecentTerminal
 
 const (
 	ProjectMode        = board.ProjectMode
@@ -143,6 +149,17 @@ type EventsQuery struct {
 	Cursor  string
 	Limit   int
 	Wait    time.Duration
+}
+
+// EventsHeadQuery selects the same scope as EventsQuery. A zero BoardID
+// selects the cross-board stream for administrators and integrations.
+type EventsHeadQuery struct {
+	BoardID int64
+}
+
+// EventsHeadResult holds the opaque cursor to pass to Events in the same scope.
+type EventsHeadResult struct {
+	Cursor string `json:"cursor"`
 }
 
 type InboxQuery struct {

@@ -223,4 +223,31 @@ END;
 `, `
 ALTER TABLE events ADD COLUMN principal_id TEXT NOT NULL DEFAULT '';
 ALTER TABLE events ADD COLUMN relayed_by TEXT NOT NULL DEFAULT '';
+`, `
+-- Terminal transitions set updated_at. Separate seconds and nanoseconds to
+-- preserve the precision of RFC3339Nano values, including imported offsets.
+ALTER TABLE items ADD COLUMN item_updated_at TEXT
+	GENERATED ALWAYS AS (json_extract(payload, '$.updated_at')) VIRTUAL;
+ALTER TABLE items ADD COLUMN terminal_second INTEGER GENERATED ALWAYS AS (
+	unixepoch(substr(item_updated_at, 1, 19)) +
+	(CASE substr(item_updated_at, -6, 1) WHEN '+' THEN -1 WHEN '-' THEN 1 ELSE 0 END) *
+	(CAST(substr(item_updated_at, -5, 2) AS INTEGER) * 3600 +
+	 CAST(substr(item_updated_at, -2, 2) AS INTEGER) * 60)
+) VIRTUAL;
+ALTER TABLE items ADD COLUMN terminal_nanosecond INTEGER GENERATED ALWAYS AS (
+	CASE WHEN substr(item_updated_at, 20, 1) = '.' THEN
+		CAST(substr(substr(item_updated_at, 21, length(item_updated_at) - 20 -
+			CASE WHEN substr(item_updated_at, -1) = 'Z' THEN 1 ELSE 6 END
+		) || '000000000', 1, 9) AS INTEGER)
+	ELSE 0 END
+) VIRTUAL;
+-- Offset seconds to cover the full RFC3339 year range with unsigned decimal.
+-- Including the ID in the fixed-width key lets SQLite seek through ties.
+ALTER TABLE items ADD COLUMN terminal_key TEXT GENERATED ALWAYS AS (
+	printf('%012d%09d%019d', terminal_second + 70000000000, terminal_nanosecond, id)
+) VIRTUAL;
+CREATE INDEX items_recent_terminal
+	ON items(board_id, terminal_key DESC) WHERE terminal=1;
+CREATE INDEX items_recent_terminal_by_kind
+	ON items(board_id, kind, terminal_key DESC) WHERE terminal=1;
 `}
