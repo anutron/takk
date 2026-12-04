@@ -108,6 +108,11 @@ func TestOnboardingInChromium(t *testing.T) {
 	if !strings.HasPrefix(link, "https://"+brand.DomainHost+"/decide?") {
 		t.Fatal("fresh review link did not adopt the confirmed HTTPS origin")
 	}
+	var status bytes.Buffer
+	browserCheck(t, reportServer(t.Context(), filepath.Dir(desktop.Config), nil, &status))
+	if !strings.Contains(status.String(), "Open Decide at https://"+brand.DomainHost) {
+		t.Fatal("status did not adopt the confirmed HTTPS origin")
+	}
 	checkDomainReview(t, desktop.Origin, link, desktop.Healthy)
 }
 

@@ -252,7 +252,7 @@ func serviceCommand(ctx context.Context, args []string, out, errOut io.Writer) e
 		}
 		record, err := installLocalService(ctx, agent, cfg, binary)
 		if err == nil {
-			fmt.Fprintf(out, "Service installed and running under launchd at %s\n%s\n", record.Origin, reviewLinkHelp(dir))
+			fmt.Fprintf(out, "Service installed and running under launchd.\nOpen Decide at %s\n%s\n", record.browserOrigin(dir), reviewLinkHelp(dir))
 		}
 		return err
 	}
@@ -286,7 +286,7 @@ func manageInstalledService(ctx context.Context, agent *service.Agent, dir, name
 		if err != nil {
 			return err
 		}
-		fmt.Fprintf(out, "Server is running under launchd at %s\n%s\n", record.Origin, reviewLinkHelp(dir))
+		fmt.Fprintf(out, "Server is running under launchd.\nOpen Decide at %s\n%s\n", record.browserOrigin(dir), reviewLinkHelp(dir))
 	case "status":
 		return reportServer(ctx, dir, agent, out)
 	case "stop", "uninstall":
