@@ -160,3 +160,12 @@ Local setup SHALL grant its human reviewer access to the checkout's active board
 
 - **WHEN** a local owner opens the project board after setup
 - **THEN** the ticket can be exchanged for a human browser session without creating an administrator token or making a membership request.
+
+### Requirement: Header totals
+
+The header SHALL count queued responses across boards and tabs and show the number of selectable boards in the navigation rail.
+
+#### Scenario: Two boards with a response on one
+
+- **WHEN** two boards are selectable and the human queues one response on either board
+- **THEN** the header changes from zero to one queued response and continues showing two boards

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/anutron/takk/internal/board"
-	"github.com/anutron/takk/internal/store"
+	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/store"
 )
 
 func TestTokenLifecycle(t *testing.T) {

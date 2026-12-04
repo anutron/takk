@@ -5,9 +5,9 @@ import (
 	"net/http"
 	"os"
 
-	"github.com/anutron/takk/internal/board"
-	"github.com/anutron/takk/internal/config"
-	"github.com/anutron/takk/internal/mcp"
+	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/config"
+	"github.com/argus-foundry/takk/internal/mcp"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 

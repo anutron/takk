@@ -19,8 +19,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/anutron/takk/internal/brand"
-	"github.com/anutron/takk/internal/config"
+	"github.com/argus-foundry/takk/internal/brand"
+	"github.com/argus-foundry/takk/internal/config"
 	"golang.org/x/sys/unix"
 )
 

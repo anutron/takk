@@ -41,15 +41,23 @@ runs create the demo and decline the Claude plugin offer by default. Add
 
 ## Try the Claude Code plugin
 
-Company policy allows loading the plugin in a real Claude Code session
-after this repository moves to `argus-foundry`.
+With Claude Code 2.1.292 or later, accept the optional prompt or pass
+`--install-plugin` to install the plugin at user scope. Quickstart shows
+the command before prompting and defaults to No. It also skips installation
+if Claude Code is missing or the plugin is already installed.
 
-Accept the optional Claude prompt or use `--install-plugin` to print a
-`claude --plugin-dir …` command with the matching binary location, data
-directory and port. Run that command from the project quickstart registered,
-after the repository transfer. It loads the mod, board skills
-and MCP connection for that session. For Codex, use the separate
-[Codex setup](codex.md).
+```sh
+claude plugin install takk --marketplace argus-foundry/takk --scope user
+```
+
+Run the printed Claude launch command from the project quickstart registered.
+It supplies the binary location, data directory and port. For a one-session
+trial, run the printed `claude --plugin-dir …` alternative. Both load the mod,
+board skills and MCP connection. For Codex, see the [Codex setup](codex.md).
+
+```sh
+claude plugin uninstall takk@takk --scope user
+```
 
 Give Claude this prompt, then leave its composer empty after it finishes
 posting.
@@ -75,9 +83,8 @@ the answer. A second pull after acknowledgment should show no pending notice.
   `/board`, `/board deferred`, and `/board history` at regular and narrow
   terminal widths. Check that long rows remain readable and the pane exits
   cleanly.
-- **Fresh Claude Code launch (3.2).** After the repository transfer to
-  `argus-foundry`, verify tool discovery and the two board skills in a fresh
-  session with `--plugin-dir`.
+- **Fresh Claude Code launch (3.2).** Verify tool discovery and the two board
+  skills in a fresh session using the launch command quickstart prints.
 - **Claude Code wake, reload and coexistence (3.3).** Stage an answer while
   the composer has unsent text, while a dialog is open, and while a prompt
   is being typed or queued near the polling tick. Check that the mod

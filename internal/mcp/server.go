@@ -9,8 +9,8 @@ import (
 	"reflect"
 	"time"
 
-	"github.com/anutron/takk/internal/board"
-	"github.com/anutron/takk/internal/brand"
+	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/brand"
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/auth"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"

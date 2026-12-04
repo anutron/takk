@@ -3,9 +3,7 @@
 ## Purpose
 
 Define how a local operator provisions the board service, reviews example items and discovers client setup from one command.
-
 ## Requirements
-
 ### Requirement: One-command local setup
 
 The source checkout SHALL provide `./quickstart.sh` to check for Go, build the branded binary and run local initialization. It SHALL preserve existing preferences and reuse valid checkout and local human credentials. Durable credentials SHALL stay private at mode 0600 and SHALL never appear in output.
@@ -45,9 +43,24 @@ Quickstart SHALL offer a dedicated demo board by default with one explanatory de
 
 ### Requirement: Client and preference guidance
 
-Quickstart SHALL describe its optional Claude session-only plugin command before offering it, default to declining and handle a missing CLI. Explicit `--install-plugin` SHALL select the session-only command. Quickstart SHALL provide the Codex docs path, preference file and settings, start and stop commands, and log path.
+Quickstart SHALL offer persistent user-scope installation from the GitHub marketplace. It SHALL show the exact install command before requesting consent, default to declining, and skip installation when Claude Code is unavailable or the plugin is already installed. It SHALL provide a one-session launch command when Claude Code is available, and an uninstall command for the user-scope installation. Quickstart SHALL provide the Codex docs path, preference file and settings, start and stop commands, and log path.
+
+#### Scenario: Respond to the Claude plugin offer
+
+- **WHEN** Claude Code is available, the plugin is absent and the operator accepts the displayed command or passes `--install-plugin`
+- **THEN** quickstart runs the displayed install command and prints the launch and uninstall guidance
 
 #### Scenario: Accept defaults with Claude available
 
-- **WHEN** the operator runs `--yes` with Claude on PATH
-- **THEN** setup does not select the plugin command unless `--install-plugin` is also given.
+- **WHEN** the operator runs `--yes` with Claude Code on PATH
+- **THEN** quickstart skips installation unless `--install-plugin` is also given
+
+#### Scenario: Quickstart runs with an installed plugin
+
+- **WHEN** the plugin is already installed
+- **THEN** quickstart skips the installation and offers launch guidance
+
+#### Scenario: Claude Code is missing
+
+- **WHEN** the Claude Code CLI is absent
+- **THEN** quickstart explains that the installation was skipped and completes the board setup
