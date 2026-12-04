@@ -1,5 +1,6 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
+const http = require('node:http');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
@@ -119,10 +120,34 @@ async function walk(browser, fixture, phone) {
     await matchesConfig(/^ *domain_origin = "https:\/\/[^"]+"/m);
     await openTab(/^FYIs, 1 open/);
     await seen('Your board now lives at https://takk.board');
-    const domainLink = card('Your board now lives at https://takk.board').getByRole('link', { name: 'https://takk.board' });
-    assert.equal(await domainLink.getAttribute('href'), 'https://takk.board');
-    await card('Your board now lives at https://takk.board').getByText('takk quickstart --no-demo --no-browser', { exact: true }).waitFor();
-    await card('Your board now lives at https://takk.board').getByRole('button', { name: 'Dismiss', exact: true }).click();
+    const ready = card('Your board now lives at https://takk.board');
+    await ready.getByText('takk quickstart --no-demo --no-browser', { exact: true }).waitFor();
+    await page.route('https://takk.board/**', async route => {
+      // Simulate the local reverse proxy with the original Host and Origin.
+      const incoming = route.request();
+      const target = new URL(incoming.url());
+      const headers = { ...await incoming.allHeaders(), host: target.host };
+      await new Promise((resolve, reject) => {
+        const upstream = http.request(fixture.origin + target.pathname + target.search, {
+          headers, method: incoming.method(),
+        }, response => {
+          const chunks = [];
+          response.on('data', chunk => chunks.push(chunk));
+          response.on('end', () => {
+            route.fulfill({ status: response.statusCode, headers: response.headers, body: Buffer.concat(chunks) }).then(resolve, reject);
+          });
+          response.on('error', reject);
+        });
+        upstream.on('error', reject);
+        upstream.end(incoming.postDataBuffer());
+      });
+    });
+    await ready.getByRole('button', { name: 'Open on the new address' }).click();
+    await page.waitForURL('https://takk.board/decide?board=*');
+    await page.getByRole('heading', { name: 'Getting started', exact: true }).waitFor();
+    await shot('domain-handoff', 'Getting started');
+    await openTab(/^FYIs, 1 open/);
+    await ready.getByRole('button', { name: 'Dismiss', exact: true }).click();
     await page.locator('#submit').click();
     await page.getByRole('tab', { name: /^FYIs, 0 open/ }).waitFor();
     await openTab(/^Decisions/);

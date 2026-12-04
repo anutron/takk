@@ -20,6 +20,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/argus-foundry/takk/internal/board"
 	"github.com/argus-foundry/takk/internal/brand"
 	"github.com/argus-foundry/takk/internal/config"
 )
@@ -107,20 +108,20 @@ func TestOnboardingInChromium(t *testing.T) {
 	if !strings.HasPrefix(link, "https://"+brand.DomainHost+"/decide?") {
 		t.Fatal("fresh review link did not adopt the confirmed HTTPS origin")
 	}
-	checkDomainReview(t, desktop.Origin, link)
+	checkDomainReview(t, desktop.Origin, link, desktop.Healthy)
 }
 
-func checkDomainReview(t *testing.T, listener, link string) {
+func checkDomainReview(t *testing.T, listener, link, healthyMarker string) {
 	t.Helper()
 	launch, err := url.Parse(link)
 	browserCheck(t, err)
 	fragment, err := url.ParseQuery(launch.Fragment)
 	browserCheck(t, err)
-	call := func(method, path, origin string, body io.Reader, cookie *http.Cookie, want int) *http.Response {
+	call := func(method, host, path, origin, csrf string, body io.Reader, cookie *http.Cookie, want int) (*http.Response, []byte) {
 		t.Helper()
 		req, err := http.NewRequestWithContext(t.Context(), method, listener+path, body)
 		browserCheck(t, err)
-		req.Host = launch.Host // puma-dev forwards the original host to the HTTP listener.
+		req.Host = host // puma-dev forwards the original host to the HTTP listener.
 		if origin != "" {
 			req.Header.Set("Origin", origin)
 			req.Header.Set("Content-Type", "application/json")
@@ -128,24 +129,65 @@ func checkDomainReview(t *testing.T, listener, link string) {
 		if cookie != nil {
 			req.AddCookie(cookie)
 		}
+		req.Header.Set("X-CSRF-Token", csrf)
 		res, err := localClient.Do(req)
 		browserCheck(t, err)
 		defer res.Body.Close()
 		if res.StatusCode != want {
 			t.Fatalf("%s %s returned %d, want %d", method, path, res.StatusCode, want)
 		}
-		return res
+		raw, err := io.ReadAll(res.Body)
+		browserCheck(t, err)
+		return res, raw
 	}
-	call(http.MethodGet, "/api/v1/boards", "", nil, nil, http.StatusUnauthorized)
+	const boards, sessions = "/api/v1/boards", "/api/v1/human-sessions"
+	const handoff = sessions + "/domain-handoff"
+	local, err := url.Parse(listener)
+	browserCheck(t, err)
+	domain := launch.Scheme + "://" + launch.Host
+	call(http.MethodGet, launch.Host, boards, "", "", nil, nil, http.StatusUnauthorized)
 	payload, err := json.Marshal(map[string]string{"ticket": fragment.Get("ticket")})
 	browserCheck(t, err)
-	call(http.MethodPost, "/api/v1/human-sessions", listener, bytes.NewReader(payload), nil, http.StatusForbidden)
-	session := call(http.MethodPost, "/api/v1/human-sessions", launch.Scheme+"://"+launch.Host, bytes.NewReader(payload), nil, http.StatusCreated)
-	cookies := session.Cookies()
+	call(http.MethodPost, launch.Host, sessions, listener, "", bytes.NewReader(payload), nil, http.StatusForbidden)
+	source, raw := call(http.MethodPost, local.Host, sessions, listener, "", bytes.NewReader(payload), nil, http.StatusCreated)
+	var sourceSession board.HumanSession
+	browserCheck(t, json.Unmarshal(raw, &sourceSession))
+	sourceCookie := source.Cookies()[0]
+	_, sourceBoards := call(http.MethodGet, local.Host, boards, "", "", nil, sourceCookie, http.StatusOK)
+	call(http.MethodPost, local.Host, handoff, listener, sourceSession.CSRF, nil, nil, http.StatusUnauthorized)
+	call(http.MethodPost, local.Host, handoff, domain, sourceSession.CSRF, nil, sourceCookie, http.StatusForbidden)
+	call(http.MethodPost, local.Host, handoff, listener, "", nil, sourceCookie, http.StatusForbidden)
+	browserCheck(t, os.Remove(healthyMarker))
+	call(http.MethodPost, local.Host, handoff, listener, sourceSession.CSRF, nil, sourceCookie, http.StatusConflict)
+	browserCheck(t, os.WriteFile(healthyMarker, nil, 0600))
+	_, raw = call(http.MethodPost, local.Host, handoff, listener, sourceSession.CSRF, nil, sourceCookie, http.StatusCreated)
+	var target struct{ URL string }
+	browserCheck(t, json.Unmarshal(raw, &target))
+	destination, err := url.Parse(target.URL)
+	browserCheck(t, err)
+	if destination.Scheme != launch.Scheme || destination.Host != launch.Host || destination.Path != "/decide" {
+		t.Fatal("handoff did not target the verified domain")
+	}
+	handoffFragment, err := url.ParseQuery(destination.Fragment)
+	browserCheck(t, err)
+	payload, err = json.Marshal(map[string]string{"ticket": handoffFragment.Get("ticket")})
+	browserCheck(t, err)
+	call(http.MethodPost, local.Host, sessions, listener, "", bytes.NewReader(payload), nil, http.StatusUnauthorized)
+	secure, raw := call(http.MethodPost, launch.Host, sessions, domain, "", bytes.NewReader(payload), nil, http.StatusCreated)
+	var secureSession board.HumanSession
+	browserCheck(t, json.Unmarshal(raw, &secureSession))
+	if secureSession.PrincipalID != sourceSession.PrincipalID || !secureSession.ExpiresAt.Equal(sourceSession.ExpiresAt) {
+		t.Fatal("handoff changed the principal or expiration")
+	}
+	cookies := secure.Cookies()
 	if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly || cookies[0].Domain != "" {
 		t.Fatal("expected a secure, HTTP-only cookie scoped to the preferred host")
 	}
-	call(http.MethodGet, "/api/v1/boards", "", nil, cookies[0], http.StatusOK)
+	_, targetBoards := call(http.MethodGet, launch.Host, boards, "", "", nil, cookies[0], http.StatusOK)
+	if !bytes.Equal(sourceBoards, targetBoards) {
+		t.Fatal("handoff changed the visible boards")
+	}
+	call(http.MethodPost, launch.Host, sessions, domain, "", bytes.NewReader(payload), nil, http.StatusUnauthorized)
 }
 
 func launchOnboardingBrowserFixture(t *testing.T, root, home, fakeBin string) onboardingBrowserFixture {

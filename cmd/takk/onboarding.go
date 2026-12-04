@@ -121,16 +121,7 @@ func advanceOnboarding(ctx context.Context, service *board.Service, cfg *config.
 		return nil
 	}
 	*probeAfter = time.Now().Add(3 * time.Second)
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, preferences.DomainURL+"/healthz", nil)
-	if err != nil {
-		return err
-	}
-	res, err := env.client.Do(req)
-	if err != nil {
-		return nil // Health remains pending until the user has configured puma-dev.
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusNoContent || res.Header.Get(instanceHeader) != instance {
+	if !setupDomainHealthy(ctx, env.client, preferences.DomainURL, instance) {
 		return nil
 	}
 	next.Setup.DomainOrigin = preferences.DomainURL
@@ -139,6 +130,19 @@ func advanceOnboarding(ctx context.Context, service *board.Service, cfg *config.
 	}
 	*cfg = next
 	return nil
+}
+
+func setupDomainHealthy(ctx context.Context, client *http.Client, origin, instance string) bool {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, origin+"/healthz", nil)
+	if err != nil {
+		return false
+	}
+	res, err := client.Do(req)
+	if err != nil {
+		return false
+	}
+	defer res.Body.Close()
+	return res.StatusCode == http.StatusNoContent && res.Header.Get(instanceHeader) == instance
 }
 
 func saveSetupConfig(cfg config.Config) error {

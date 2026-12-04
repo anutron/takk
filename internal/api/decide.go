@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"crypto/subtle"
 	"embed"
 	"html"
@@ -115,7 +116,7 @@ func (s server) exchangeTicket(w http.ResponseWriter, r *http.Request) {
 	if !readJSON(w, r, &input) {
 		return
 	}
-	secret, session, err := s.service.ExchangeHumanTicket(r.Context(), input.Ticket)
+	secret, session, err := s.service.ExchangeHumanTicket(r.Context(), input.Ticket, reviewOrigin(r))
 	if err != nil {
 		fail(w, err)
 		return
@@ -126,6 +127,38 @@ func (s server) exchangeTicket(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteStrictMode, HttpOnly: true, Secure: strings.HasPrefix(reviewOrigin(r), "https://"),
 	})
 	reply(w, http.StatusCreated, session, nil)
+}
+
+// MountDomainHandoff enables the local listener's verified domain transition.
+func MountDomainHandoff(mux *http.ServeMux, service *board.Service, verified func(context.Context) bool) {
+	s := server{service}
+	mux.HandleFunc("POST "+prefix+"/human-sessions/domain-handoff", func(w http.ResponseWriter, r *http.Request) {
+		noStore(w)
+		source, err := url.Parse(reviewOrigin(r))
+		if err != nil {
+			fail(w, board.ErrForbidden)
+			return
+		}
+		switch source.Hostname() {
+		case "127.0.0.1", "localhost", brand.LocalHost():
+		default:
+			fail(w, board.ErrForbidden)
+			return
+		}
+		cred, err := s.browserCredential(r)
+		if err != nil {
+			fail(w, err)
+			return
+		}
+		if !verified(r.Context()) {
+			fail(w, board.ErrConflict)
+			return
+		}
+		const origin = "https://" + brand.DomainHost
+		ticket, err := service.MintReviewHandoff(r.Context(), cred, origin)
+		link := url.URL{Scheme: "https", Host: brand.DomainHost, Path: decidePath, Fragment: "ticket=" + ticket}
+		reply(w, http.StatusCreated, map[string]string{"url": link.String()}, err)
+	})
 }
 
 func (s server) browserSession(r *http.Request) (board.Credential, board.HumanSession, error) {
