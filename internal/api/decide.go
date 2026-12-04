@@ -55,6 +55,9 @@ func (s server) humanTicket(r request) {
 }
 
 func reviewOrigin(r *http.Request) string {
+	if r.TLS != nil {
+		return "https://" + r.Host
+	}
 	host := r.Host
 	if name, _, err := net.SplitHostPort(host); err == nil {
 		host = name
@@ -62,11 +65,7 @@ func reviewOrigin(r *http.Request) string {
 	if host != "127.0.0.1" && host != "localhost" {
 		return ""
 	}
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	return scheme + "://" + r.Host
+	return "http://" + r.Host
 }
 
 func sameOrigin(r *http.Request) bool {

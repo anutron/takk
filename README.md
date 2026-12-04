@@ -16,6 +16,15 @@ Open the link within 90 seconds.
 See the [REST v1 contract](internal/api/README.md) for board setup, posting,
 response batches, and replay.
 
+## Hosted review
+
+For a hosted single-user installation, set `listen_address` to the intended
+interface IP in `config.toml` and supply `tls_cert_file` and `tls_key_file`.
+Use an HTTPS hostname clients trust and verify that `/healthz` returns 204
+over HTTPS. Start the service with the same data directory after restart.
+Use `takk decide -origin https://boards.example 1` to mint a review link
+against that service. Hosted MCP clients connect over Streamable HTTP.
+
 ## Connect an MCP client
 
 Start the daemon with `takk serve`. For Streamable HTTP, use
@@ -37,6 +46,8 @@ The `plugin/` folder is a Claude Code plugin. It bundles the MCP server
 configuration (`takk mcp` over stdio), the `board-usage` and `board-turn-check`
 skills, and a board mod. The mod shows a band above the prompt with open and
 answered counts, offers `/board`, and wakes an idle session when you answer.
+Use `/board`, `/board deferred`, and `/board history` to open a read-only
+item snapshot. Human responses use the scoped Decide review link.
 Nothing here installs into your Claude configuration. Do not install this
 plugin from a marketplace until the repository has moved to its permanent
 home. For a trial, load it for one session from the checkout.
@@ -65,7 +76,11 @@ One project is one agent principal (`agent-<project>`, session `default`) and
 one board, using the service's default project ownership. The project name is
 the project directory's name with anything but letters, digits, hyphens and
 underscores replaced by hyphens, or whatever you pass to `takk init -project`.
-Concurrent sessions in one project share a board and an inbox.
+Concurrent sessions can share the project board with separate inboxes. Run
+`takk init -session <name>` for each and set `TAKK_TOKEN_FILE` to the path it
+prints before launching that session. Use the same session name and file
+when resuming. Sessions launched with the common project credential share
+one registration and inbox.
 
 The credential is found in this order, by both `takk mcp` and the mod:
 
@@ -89,23 +104,28 @@ matching the service's own port setting.
 ### Rename checklist
 
 The product name lives in `internal/brand` and the Go module path. Everything
-else derives from it. After a rename, change these by hand (a test in
-`cmd/takk` fails until the first three match):
+else derives from it or is listed below. After a rename, update these by
+hand. The plugin drift test covers the manifest, MCP config, env lookups,
+data path, registration state keys, and mod commands.
 
 - `plugin/.claude-plugin/plugin.json`: `name`.
 - `plugin/.mcp.json`: the server key and `command`.
 - `plugin/hooks/connect.ts`: the `TAKK_*` variable names, and the data
   directory name in the token search path.
+- `plugin/hooks/register.tsx`: the autostart variable and CLI command.
 - `plugin/types/index.d.ts` and the `plugin: 'takk'` atoms in
   `plugin/hooks/register.tsx`: the state key.
 - Any `claude --plugin-dir` and `takk` commands in this README and `docs/codex.md`.
+- The bootstrap `cmd/takk` path and its references in the Makefile.
 
 Skills, tool names and the wake hint stay generic and need no change.
 
 ### Checking the plugin
 
 `claude plugin validate plugin`, `claude plugin test plugin` and
-`npx --package typescript tsc -p plugin` check the mod. The engine writes its
-type definitions into `plugin/.claude-plugin/types`, which is ignored by git.
+`npx --package typescript tsc -p plugin` check the mod. TypeScript needs
+the current Claude build's bundled `plugin-authoring/types/claude-code.d.ts`
+under `plugin/.claude-plugin/types/claude-code/index.d.ts`. That directory is
+ignored by git.
 `make build test vet` covers the command line tool and the files the plugin
 depends on.

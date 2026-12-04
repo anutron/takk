@@ -57,7 +57,7 @@ The daemon SHALL expose authenticated Streamable HTTP at `/mcp` on the shared lo
 
 ### Requirement: Local agent credential bootstrap
 
-The `init` subcommand SHALL register an agent principal for a project and write a new scoped credential for it to a private file under the data directory, without printing the secret or placing it in any tracked file. The project name SHALL default to the current directory's base name reduced to a valid identifier, and an explicit project flag SHALL override it. Running `init` again for the same project SHALL issue a replacement credential without changing the principal's registration. Project token files SHALL be readable only by the current user.
+The `init` subcommand SHALL register an agent principal for a project and write a new scoped credential for it to a private file under the data directory, without printing the secret or placing it in any tracked file. The project name SHALL default to the current directory's base name reduced to a valid identifier, and an explicit project flag SHALL override it. An explicit non-default session SHALL have its own registered principal and private token file, which clients select through the token-file variable. Running `init` again for the same project and session SHALL issue a replacement credential without changing the principal's registration or revoking another session's credential. Token files SHALL be readable only by the current user.
 
 #### Scenario: A project gets a credential
 
@@ -68,3 +68,8 @@ The `init` subcommand SHALL register an agent principal for a project and write 
 
 - **WHEN** The proxy starts in that project's directory with no token variable set
 - **THEN** It authenticates with the project token file
+
+#### Scenario: Two sessions share a project board
+
+- **WHEN** Two agents from one project launch with distinct session credentials and a human answers an item posted by one session
+- **THEN** Only the posting session receives its notice and can acknowledge it, and rotating either credential leaves the other session active

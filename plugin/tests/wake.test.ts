@@ -20,9 +20,13 @@ function harness(over: Partial<WakeEnv> & { polls?: Array<Poll | Error> } = {}) 
     publish: async s => {
       log.published.push(s)
     },
-    loadWoken: async () => [...log.woken],
-    saveWoken: async ids => {
-      log.woken = [...ids]
+    claim: async ids => {
+      const fresh = ids.filter(id => !log.woken.includes(id))
+      log.woken.push(...fresh)
+      return fresh.length > 0
+    },
+    release: async ids => {
+      log.woken = log.woken.filter(id => !ids.includes(id))
     },
     ...over,
   }
@@ -96,6 +100,17 @@ test('a stale load cannot submit after a reload', async () => {
   await waker.tick()
   expect(log.submits).toEqual([])
   current = true
+  await waker.tick()
+  expect(log.submits).toEqual([])
+})
+
+test('a reload while saving the wake claim prevents the stale submit', async () => {
+  let current = true
+  const { waker, log } = harness({
+    polls: [answered(1)],
+    isCurrent: async () => current,
+    claim: async () => { current = false; return true },
+  })
   await waker.tick()
   expect(log.submits).toEqual([])
 })

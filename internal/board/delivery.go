@@ -206,7 +206,7 @@ func (s *Service) Inbox(ctx context.Context, cred Credential, boardID int64, lim
 		if _, err := s.boardFor(ctx, tx, a, boardID); err != nil {
 			return nil, err
 		}
-		rows, err := tx.QueryContext(ctx, `SELECT r.payload FROM notice_recipients r JOIN notices n ON n.id=r.notice_id
+		rows, err := tx.QueryContext(ctx, `SELECT r.payload, r.wake_claim IS NOT NULL FROM notice_recipients r JOIN notices n ON n.id=r.notice_id
 			WHERE r.recipient=? AND n.board_id=? AND r.acked=0 ORDER BY n.id LIMIT ?`, a.ID, boardID, pageLimit(limit))
 		if err != nil {
 			return nil, err
@@ -215,16 +215,53 @@ func (s *Service) Inbox(ctx context.Context, cred Credential, boardID int64, lim
 		out := []Notice{}
 		for rows.Next() {
 			var raw string
+			var claimed bool
 			var notice Notice
-			if err := rows.Scan(&raw); err != nil {
+			if err := rows.Scan(&raw, &claimed); err != nil {
 				return nil, err
 			}
 			if err := json.Unmarshal([]byte(raw), &notice); err != nil {
 				return nil, err
 			}
+			notice.WakeClaimed = claimed
 			out = append(out, notice)
 		}
 		return out, rows.Err()
+	})
+}
+
+// SetWakeClaim reserves a wake attempt without acknowledging pending feedback.
+// Only the owner can release its claim after a known unsuccessful submission.
+func (s *Service) SetWakeClaim(ctx context.Context, cred Credential, boardID int64, ids []int64, claim string, release bool) (int, error) {
+	return authorized(ctx, s, cred, GrantInbox, func(tx *sql.Tx, a access) (int, error) {
+		if _, err := s.boardFor(ctx, tx, a, boardID); err != nil {
+			return 0, err
+		}
+		if len(ids) == 0 || len(ids) > 100 || !identifier.MatchString(claim) {
+			return 0, ErrInvalid
+		}
+		statement := `UPDATE notice_recipients SET wake_claim=? WHERE wake_claim IS NULL`
+		if release {
+			statement = `UPDATE notice_recipients SET wake_claim=NULL WHERE wake_claim=?`
+		}
+		statement += ` AND notice_id=? AND recipient=? AND acked=0
+			AND EXISTS(SELECT 1 FROM notices WHERE id=? AND board_id=?)`
+		var changed int
+		for _, id := range ids {
+			if id <= 0 {
+				return 0, ErrInvalid
+			}
+			res, err := tx.ExecContext(ctx, statement, claim, id, a.ID, id, boardID)
+			if err != nil {
+				return 0, err
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return 0, err
+			}
+			changed += int(n)
+		}
+		return changed, nil
 	})
 }
 

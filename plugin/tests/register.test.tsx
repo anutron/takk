@@ -19,13 +19,25 @@ test('the band flags an unreachable board', async ($, on) => {
   await ui.unmount()
 })
 
-test('the band stays out of the way with no status or during a survey', async ($, on) => {
+test('the band stays out of the way with no status', async ($, on) => {
   on('state.get', () => ({ value: { value: null, version: 1 } }))
   on('ui.render', ($, e) => {
     const { Text } = $.ui.resolve(e)
     return <Text>engine</Text>
   })
   const ui = await $.ui.mount(BAND)
+  expect(await ui.find({ type: 'Text', text: /board:/ })).toBeFalsy()
+  await ui.unmount()
+})
+
+test('a survey suppresses the band even with pending answers', async ($, on) => {
+  on('state.get', () => ({ value: { value: { open: 1, answered: 2, isOffline: false }, version: 1 } }))
+  on('ui.render', ($, e) => {
+    const { Text } = $.ui.resolve(e)
+    return <Text>survey</Text>
+  })
+  const ui = await $.ui.mount({ ...BAND, props: { ...BAND.props, hasSurvey: true } })
+  expect(await ui.find({ type: 'Text', text: /survey/ })).toBeTruthy()
   expect(await ui.find({ type: 'Text', text: /board:/ })).toBeFalsy()
   await ui.unmount()
 })

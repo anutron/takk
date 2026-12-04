@@ -27,19 +27,26 @@ func runServer(ctx context.Context, cfg config.Config, service *board.Service) e
 			return err
 		}
 	}
-	if cfg.Listen != "127.0.0.1" {
-		return errors.New("listen address must be 127.0.0.1")
+	if err := cfg.ValidateListener(); err != nil {
+		return err
 	}
-	listener, err := net.Listen("tcp4", cfg.Address())
+	listener, err := net.Listen("tcp", cfg.Address())
 	if err != nil {
 		return err
 	}
 	defer listener.Close()
-	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 60 * time.Second,
+	server := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 10 * time.Second,
+		WriteTimeout: 45 * time.Second, IdleTimeout: 60 * time.Second,
 		BaseContext: func(net.Listener) context.Context { return ctx }}
 	result := make(chan error, 1)
-	go func() { result <- server.Serve(listener) }()
-	fmt.Printf("Listening on http://%s\n", listener.Addr())
+	scheme := "http"
+	if cfg.TLSCertFile != "" {
+		scheme = "https"
+		go func() { result <- server.ServeTLS(listener, cfg.TLSCertFile, cfg.TLSKeyFile) }()
+	} else {
+		go func() { result <- server.Serve(listener) }()
+	}
+	fmt.Printf("Listening on %s://%s\n", scheme, listener.Addr())
 	select {
 	case err := <-result:
 		return err

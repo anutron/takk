@@ -9,6 +9,11 @@ A single long-running Go binary SHALL serve versioned JSON REST, MCP and `/decid
 - **WHEN** A standalone installation receives an item over REST and restarts against its existing database
 - **THEN** The authorized human can still see the item in Decide
 
+#### Scenario: An operator exposes the service off loopback
+
+- **WHEN** The operator configures a non-loopback listener
+- **THEN** Startup requires a TLS certificate and private key, and Decide exchanges tickets only on the same HTTPS origin
+
 ### Requirement: Scoped principals
 
 The REST API SHALL authorize administrator, integration, agent and human principals with principal-specific grants. Agent credentials SHALL bind to registered identity and session. The service SHALL check expiry, revocation, board membership and operation grants on every operation, including polls. Delegated integration writes SHALL preserve the audited actor. Board creation and kind authorship SHALL be distinct grants.

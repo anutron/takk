@@ -1,8 +1,10 @@
 package mcp
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -10,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/anutron/takk/internal/api"
 	"github.com/anutron/takk/internal/board"
 	"github.com/anutron/takk/internal/brand"
 	"github.com/anutron/takk/internal/store"
@@ -62,6 +65,7 @@ func startHTTP(t *testing.T, f fixture) (*httptest.Server, *sdk.ClientSession) {
 	t.Helper()
 	mux := http.NewServeMux()
 	mux.Handle("/mcp", NewHandler(f.service))
+	api.Mount(mux, f.service)
 	server := httptest.NewServer(mux)
 	t.Cleanup(server.Close)
 	return server, connectHTTP(t, server, f.agent.Secret)
@@ -214,12 +218,7 @@ func TestAnswers(t *testing.T) {
 	case <-time.After(100 * time.Millisecond):
 	}
 	note := strings.Repeat("Proceed. ", 40)
-	answer, err := f.service.Resolve(t.Context(), board.Bearer(f.human.Secret), item.BoardID, board.Response{
-		ActionID: "human-answer", ItemID: item.ID, ExpectedRevision: item.Revision, Action: "answer", Note: note})
-	must(t, err)
-	if answer.Receipt == nil {
-		t.Fatalf("answer = %+v", answer)
-	}
+	submitDecideAnswer(t, f, server, item, note)
 	finished := <-done
 	must(t, finished.err)
 	page := output[answerPage](t, finished.result)
@@ -257,6 +256,45 @@ func TestAnswers(t *testing.T) {
 	requireError(t, call(t, session, "board_answers", atHead), "wait_seconds")
 	atHead["wait_seconds"] = -1
 	requireError(t, call(t, session, "board_answers", atHead), "wait_seconds")
+}
+
+func submitDecideAnswer(t *testing.T, f fixture, server *httptest.Server, item board.Item, note string) {
+	t.Helper()
+	post := func(path string, body any, authorize func(*http.Request), want int) *http.Response {
+		t.Helper()
+		raw, err := json.Marshal(body)
+		must(t, err)
+		req, err := http.NewRequestWithContext(t.Context(), "POST", server.URL+"/api/v1"+path, bytes.NewReader(raw))
+		must(t, err)
+		req.Header.Set("Content-Type", "application/json")
+		authorize(req)
+		res, err := server.Client().Do(req)
+		must(t, err)
+		t.Cleanup(func() { res.Body.Close() })
+		if res.StatusCode != want {
+			t.Fatalf("%s returned %d, want %d", path, res.StatusCode, want)
+		}
+		return res
+	}
+	ticketResponse := post("/human-tickets", args{"board_ids": []int64{item.BoardID}}, func(req *http.Request) {
+		req.Header.Set("Authorization", "Bearer "+f.human.Secret)
+	}, 201)
+	var ticket struct {
+		Ticket string `json:"ticket"`
+	}
+	must(t, json.NewDecoder(ticketResponse.Body).Decode(&ticket))
+	exchange := post("/human-sessions", ticket, func(req *http.Request) {
+		req.Header.Set("Origin", server.URL)
+	}, 201)
+	var session board.HumanSession
+	must(t, json.NewDecoder(exchange.Body).Decode(&session))
+	answer := board.Response{ActionID: "human-answer", ItemID: item.ID,
+		ExpectedRevision: item.Revision, Action: "answer", Note: note}
+	post(fmt.Sprintf("/boards/%d/responses", item.BoardID), args{"actions": []board.Response{answer}}, func(req *http.Request) {
+		req.AddCookie(exchange.Cookies()[0])
+		req.Header.Set("X-CSRF-Token", session.CSRF)
+		req.Header.Set("Origin", server.URL)
+	}, 200)
 }
 
 func TestTransportAuthorizationAndProxy(t *testing.T) {

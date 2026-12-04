@@ -275,6 +275,22 @@ func (s server) ackInbox(r request) {
 	}{n}, err)
 }
 
+func (s server) wakeClaim(r request) {
+	var input struct {
+		BoardID   int64   `json:"board_id"`
+		NoticeIDs []int64 `json:"notice_ids"`
+		Claim     string  `json:"claim"`
+		Release   bool    `json:"release"`
+	}
+	if !r.read(&input) {
+		return
+	}
+	n, err := s.service.SetWakeClaim(r.Context(), r.cred, input.BoardID, input.NoticeIDs, input.Claim, input.Release)
+	reply(r.ResponseWriter, http.StatusOK, struct {
+		Changed int `json:"changed"`
+	}{n}, err)
+}
+
 func (s server) agentSession(r request) {
 	var input struct {
 		BoardID     int64  `json:"board_id"`

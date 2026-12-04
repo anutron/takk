@@ -61,11 +61,16 @@ return HTTP 200 with mixed outcomes. Each accepted result includes a
 | `GET /events` | `board_id`, optional `cursor`, `limit`, and `wait_ms` (0–30,000). Returns `{events, cursor, more, resnapshot}`. |
 | `GET /inbox` | `board_id` and optional `limit`. Returns `{notices}` for the authenticated recipient. |
 | `POST /inbox/ack` | `{board_id, notice_ids}`. Returns `{acknowledged}` with the number newly acknowledged. |
+| `POST /inbox/wake-claim` | `{board_id, notice_ids, claim, release?}`. Returns `{changed}` with the number claimed or released by this attempt. |
 
 Start with a board item snapshot and pass its cursor to `/events`.
 Process event IDs idempotently and continue from each returned cursor.
 If `resnapshot` is true, fetch a fresh item snapshot. Use the inbox to recover
 durable answers and comments, and acknowledge each notice after handling it.
+The mod claims pending notices before a wake, and a claimed notice carries
+`wake_claimed: true` until released or acknowledged. The claim is a unique
+attempt identifier. Release it only if the hint definitely did not enter the
+session.
 
 ## Sessions
 
