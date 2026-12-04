@@ -13,9 +13,11 @@ binary=$(
     name=${version%% *}
     mkdir -p bin
     staging=$(mktemp -d bin/.quickstart.XXXXXX)
-    trap 'rm -f "$staging/build"; rmdir "$staging"' 0
+    trap 'rm -f "$staging/build" "$staging/launcher"; rmdir "$staging"' 0
     go build -o "$staging/build" ./cmd/takk
     mv -f "$staging/build" "bin/$name"
+    ln -s "$name" "$staging/launcher"
+    mv -f "$staging/launcher" bin/.quickstart-cli
     printf '%s\n' "$checkout/bin/$name"
 )
-exec "$binary" quickstart "$@"
+exec "$binary" quickstart --offer-service "$@"

@@ -23,8 +23,23 @@ import (
 
 func TestQuickstart(t *testing.T) {
 	root := t.TempDir()
-	checkout, err := filepath.Abs("..")
+	source, err := filepath.Abs("..")
 	check(t, err)
+	checkout := filepath.Join(root, "checkout")
+	check(t, os.Mkdir(checkout, 0700))
+	for _, name := range []string{"go.mod", "go.sum", "quickstart.sh", "start.sh"} {
+		raw, err := os.ReadFile(filepath.Join(source, name))
+		check(t, err)
+		check(t, os.WriteFile(filepath.Join(checkout, name), raw, 0700))
+	}
+	for _, name := range []string{"stop.sh", "uninstall.sh"} {
+		target, err := os.Readlink(filepath.Join(source, name))
+		check(t, err)
+		check(t, os.Symlink(target, filepath.Join(checkout, name)))
+	}
+	for _, name := range []string{"cmd", "internal"} {
+		check(t, os.CopyFS(filepath.Join(checkout, name), os.DirFS(filepath.Join(source, name))))
+	}
 	home, data, fakeBin := filepath.Join(root, "home"), filepath.Join(root, "data"), filepath.Join(root, "bin")
 	check(t, os.Mkdir(home, 0700))
 	check(t, os.Mkdir(fakeBin, 0700))
@@ -41,6 +56,9 @@ case "$*" in
         ;;
     'plugin install takk --marketplace argus-foundry/takk --scope user')
         : > "$HOME/installed"
+        ;;
+    'plugin uninstall takk@takk --scope user')
+        rm -f "$HOME/installed"
         ;;
     *) exit 2 ;;
 esac
@@ -212,6 +230,14 @@ esac
 	if output := run(f.binary, "status", dataFlag); !strings.Contains(output, "stopped") {
 		t.Fatal("status did not report shutdown")
 	}
+	for range 2 {
+		if output := run("./start.sh", dataFlag); !strings.Contains(output, f.origin) {
+			t.Fatalf("start did not print the local URL: %s", output)
+		}
+	}
+	for range 2 {
+		run("./stop.sh", dataFlag)
+	}
 	imposter, err := net.Listen("tcp4", address.String())
 	check(t, err)
 	unrelated := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -228,4 +254,18 @@ esac
 		t.Fatalf("quickstart did not report the occupied port: %v\n%s", err, output)
 	}
 	f.rest(t, f.client, "GET", "/healthz", "", "", 204, nil)
+	check(t, unrelated.Close())
+	run("./start.sh", dataFlag)
+	for range 2 {
+		run("./uninstall.sh", dataFlag)
+	}
+	for _, path := range []string{f.binary, filepath.Join(home, "installed")} {
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("uninstall left %s: %v", path, err)
+		}
+	}
+	for _, name := range []string{"board.sqlite", "config.toml"} {
+		_, err := os.Stat(filepath.Join(data, name))
+		check(t, err)
+	}
 }

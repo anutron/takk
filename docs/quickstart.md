@@ -11,6 +11,11 @@ Open **Getting started** and choose **Yes** or **Hell yes** to set your
 preferences. You can defer the invitation and keep using the defaults.
 The **Demo board** has a sample decision, FYI, action and todo.
 
+On macOS, choose **Yes, keep it running** on the **Keep the board running
+after login?** card to install a per-user launchd service. The board
+reconnects as launchd takes over. In a terminal, `takk service install`
+installs the same service.
+
 If you choose **Sexy domain**, follow the action card’s puma-dev commands on
 macOS. Decide checks the HTTPS address and closes the action once the service
 responds there. Fresh review links then use the HTTPS address. Follow the
@@ -25,10 +30,16 @@ On macOS or Linux with Go installed, run the same setup from the checkout.
 ./quickstart.sh
 ```
 
-The default browser address is `http://takk.localhost:7337`. For a headless run
-use `./quickstart.sh --no-browser` and open the printed one-use link within 90
-seconds. Rerunning gives you a fresh link and reuses your setup. Pass
-`--no-demo` to focus the project board and skip creating the example board.
+The default browser address is `http://takk.localhost:7337`. On macOS, the
+script offers to register a LaunchAgent that starts the server at login and
+keeps it running. The prompt defaults to No. `--yes` accepts setup defaults
+and `--no` skips the offer. Setup skips the prompt when standard input has
+no terminal. On Linux, the server runs detached.
+
+For a headless run, use `./quickstart.sh --yes --no-browser` and open the printed
+one-use link within 90 seconds. Rerunning gives you a fresh link and reuses
+your setup. Pass `--no-demo` to focus the project board and skip creating the
+example board.
 
 ## Preferences and server commands
 
@@ -40,17 +51,24 @@ when launching it.
 
 ```sh
 bin/takk status
-bin/takk stop
-./quickstart.sh
+./stop.sh
+./start.sh
 bin/takk demo --reset
 ```
 
-The data directory holds the detached server's `server.log`, its
-`server.pid` runtime record, the private credential files and
-`board.sqlite`. Use `--data-dir /path/to/data` consistently on quickstart,
-status, stop and demo commands to work with a separate installation. For
+`./start.sh` prints the URL and starts the installed LaunchAgent or the
+detached server. `./stop.sh` stops it and leaves the LaunchAgent installed.
+`./uninstall.sh` removes the LaunchAgent, checkout binary and any user-scoped
+Claude Code plugin installed by this checkout's quickstart. It keeps board
+data and configuration by default. Confirm the terminal prompt or pass
+`--delete-data` to remove the local database, credentials and configuration.
+
+The data directory holds `server.log`, the `server.pid` runtime record,
+private credentials and `board.sqlite`. Use `--data-dir /path/to/data`
+consistently when working with a separate detached installation. For
 `takk decide BOARD_ID` or the MCP proxy, set `TAKK_DATA_DIR` to that same
-directory.
+directory. `takk service status` reports launchd status, and
+`takk service uninstall` removes just the LaunchAgent.
 
 ## Manual setup checklist
 

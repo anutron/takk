@@ -15,9 +15,17 @@ From a checkout on macOS or Linux, run the same setup with Go installed.
 ```
 
 Quickstart starts the local service, opens the sample and setup boards, and
-gives you a one-use link if the browser is unavailable. Use `bin/takk status`
-to check the service and `bin/takk stop` to stop it. For headless setup or
-manual provisioning, see the [quickstart and manual checklist](docs/quickstart.md).
+gives you a one-use link if the browser is unavailable. On macOS, accept the
+`./quickstart.sh` prompt or the **Keep the board running after login?** card
+to install a per-user launchd service. The terminal prompt defaults to No.
+
+- `./start.sh` starts the service and prints its URL.
+- `./stop.sh` stops the service. An installed LaunchAgent stays available for the next start.
+- `./uninstall.sh` removes the checkout installation and keeps board data by default.
+
+Run `bin/takk status` to see whether launchd manages the running server. For
+headless setup, service commands and manual provisioning, see the
+[quickstart guide](docs/quickstart.md).
 
 See the [REST v1 contract](internal/api/README.md) for board setup, posting,
 response batches, and replay.

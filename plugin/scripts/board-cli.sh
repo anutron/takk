@@ -17,7 +17,7 @@ if [ -f go.mod ] && [ -d "cmd/$name" ] && grep -Fxq "module $module" go.mod; the
 fi
 
 if [ "$command" = quickstart ] && [ "$checkout" = true ]; then
-    exec ./quickstart.sh "$@"
+    exec ./quickstart.sh --offer-service=false "$@"
 fi
 if [ "$checkout" = true ] && [ -x "bin/$name" ]; then
     exec "bin/$name" "$command" "$@"
