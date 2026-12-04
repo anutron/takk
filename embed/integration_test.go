@@ -65,21 +65,22 @@ func TestIntegrationBoardMigration(t *testing.T) {
 	annotation := client.Annotation{AnnotationID: "annotation-1", Comment: "Historical annotation"}
 	history := client.ImportItem{Item: client.Item{ID: 900, BoardID: parent.ID, Kind: "decision", KindVersion: 1,
 		Subject: "Old decision", State: "resolved", Terminal: true, Outcome: "answered", Note: "Proceed",
-		ResolvedBy: "Aaron", Read: true, CreatedAt: now.Add(-time.Hour), UpdatedAt: now, Choice: "yes",
+		ResolvedBy: "Aaron", ResolvedByRole: client.Human, Read: true, CreatedAt: now.Add(-time.Hour), UpdatedAt: now, Choice: "yes",
 		Fields: map[string]json.RawMessage{"options": options}, Annotations: []client.Annotation{annotation}},
 		Receipts: []client.ImportReceipt{{Receipt: client.Receipt{ActionID: "answer-900", PrincipalID: "legacy-human",
-			Action: "answer", Result: "resolved", Choice: "yes", Actor: "Aaron", At: now, Annotations: []client.Annotation{annotation}}}}}
+			Action: "answer", Result: "resolved", Choice: "yes", Actor: "Aaron", At: now, OriginalUpdatedAt: now.Add(-time.Minute), Annotations: []client.Annotation{annotation}}}}}
 	for range 2 {
 		got, err := admin.ImportItems(ctx, []client.ImportItem{history})
 		if err != nil || len(got.Items) != 1 || got.Items[0].ID != history.ID || got.Items[0].ResolvedBy != history.ResolvedBy ||
-			!got.Items[0].Read || got.Items[0].AttentionUnread || got.Items[0].Choice != "yes" ||
+			!got.Items[0].Read || got.Items[0].AttentionUnread || got.Items[0].Choice != "yes" || got.Items[0].ResolvedByRole != client.Human ||
 			!got.Items[0].CreatedAt.Equal(history.CreatedAt) || len(got.Items[0].Annotations) != 1 ||
 			string(got.Items[0].Fields["options"]) != string(options) {
 			t.Fatalf("import: %+v, %v", got, err)
 		}
 	}
 	receipt, err := admin.GetReceipt(ctx, parent.ID, "answer-900", "legacy-human")
-	if err != nil || receipt.Item.ID != history.ID || len(receipt.Annotations) != 1 || receipt.Actor != "Aaron" {
+	if err != nil || receipt.Item.ID != history.ID || len(receipt.Annotations) != 1 || receipt.Actor != "Aaron" ||
+		!receipt.OriginalUpdatedAt.Equal(history.Receipts[0].OriginalUpdatedAt) {
 		t.Fatalf("imported receipt: %+v, %v", receipt, err)
 	}
 	changed := history
@@ -104,7 +105,7 @@ func TestIntegrationBoardMigration(t *testing.T) {
 	}
 	counts, err := admin.BoardCounts(ctx, nil)
 	if err != nil || len(counts.Boards) != 2 || counts.Boards[0].Closed != 1 || counts.Boards[1].ByKind["fyi"].Open != 1 ||
-		counts.Boards[1].Deferred != 1 || counts.Boards[1].Unread != 1 {
+		counts.Boards[1].Deferred != 1 || counts.Boards[1].Unread != 1 || counts.Boards[1].ByKind["fyi"].Ready != 1 {
 		t.Fatalf("counts: %+v, %v", counts, err)
 	}
 	counts, err = admin.BoardCounts(ctx, []int64{child.ID})
@@ -310,10 +311,25 @@ func TestHumanReviewBehindTrustedProxy(t *testing.T) {
 	if res.StatusCode != http.StatusForbidden {
 		t.Fatalf("mutation without Origin: %d", res.StatusCode)
 	}
-	reply, err := browser.WithCSRF(session.CSRF).Respond(ctx, ids[0], []client.Response{
+	read := true
+	attention, err := admin.SetAttention(ctx, item.ID, client.AttentionRequest{ExpectedRevision: item.Revision, Read: &read, AsHuman: auth.HumanID})
+	if err != nil || !attention.Read {
+		t.Fatalf("relayed read: %+v, %v", attention, err)
+	}
+	actions := []client.Response{
 		{ItemID: item.ID, ExpectedRevision: item.Revision, ActionID: "answer-from-proxy", Action: "answer", Note: "Yes"},
-	})
-	if err != nil || len(reply.Results) != 1 || reply.Results[0].Receipt == nil {
+	}
+	if _, err := admin.RespondAsHuman(ctx, ids[0], "", actions); err == nil {
+		t.Fatal("relay accepted an empty human identity")
+	}
+	relayed, err := admin.RespondAsHuman(ctx, ids[0], auth.HumanID, actions)
+	if err != nil || len(relayed.Results) != 1 || relayed.Results[0].Receipt == nil || relayed.Results[0].Receipt.RelayedBy != "host" {
+		t.Fatalf("relayed response: %+v, %v", relayed, err)
+	}
+	reply, err := browser.WithCSRF(session.CSRF).Respond(ctx, ids[0], actions)
+	if err != nil || len(reply.Results) != 1 || reply.Results[0].Receipt == nil ||
+		!reply.Results[0].Receipt.At.Equal(relayed.Results[0].Receipt.At) ||
+		!reply.Results[0].Receipt.OriginalUpdatedAt.Equal(item.UpdatedAt) {
 		t.Fatalf("proxied response: %+v, %v", reply, err)
 	}
 }

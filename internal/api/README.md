@@ -30,25 +30,41 @@ use `Cache-Control: no-store`. Errors are objects with `code` and `message`.
 | `POST /boards/{board}/items` | `{kind, subject, body, fields?, assignee?, actor?}`. Returns the created item with status 201. |
 | `GET /items/{item}` | Returns the complete item, including its current `revision` and pinned `kind_version`. |
 | `GET /items/{item}/kind` | Returns the pinned kind definition. |
-| `PATCH /items/{item}` | `{expected_revision, subject?, body?, fields?, actor?}`. A null field value removes the field. Returns the updated item. |
-| `PATCH /items/{item}/attention` | `{expected_revision, read}` marks read/unread, or `{expected_revision, deferred}` defers/restores. Returns the current item. |
+| `PATCH /items/{item}` | `{expected_revision, subject?, body?, fields?, actor?, kind?, force_refresh?, integration_only_update?, expected_generation?}`. A null field value removes the field. Returns the updated item. |
+| `PATCH /items/{item}/attention` | `{expected_revision, read}` marks read/unread, or `{expected_revision, deferred}` defers/restores. Accepts optional `as_human`. Returns the current item. |
 | `POST /items/{item}/migration` | `{expected_revision, kind_version, fields?}` migrates an item to the selected version of its kind. Returns the updated item. |
 | `POST /items/import` | Administrators submit `{items}` with up to 100 historical items in one transaction. Returns `{items}` in input order. |
-| `POST /boards/{board}/responses` | `{actions: [...]}` submits 1–16 actions. Returns `{results}` in input order. |
+| `POST /boards/{board}/responses` | `{actions: [...], as_human?}` submits 1–16 actions. Returns `{results}` in input order. |
 | `GET /boards/{board}/receipts/{action}` | Recovers a receipt submitted by the caller, or one addressed to the caller when `author` is the submitting principal. |
 
 List pages default to 50 items with a maximum of 100. Pass the returned
 `next_id` as `after_id` to advance. When a board page is exactly full, the
 next page can be empty. Item counts cover the whole board, including
-`open`, `deferred`, `closed`, `unread`, and `by_kind` breakdowns. With
+`open`, `deferred`, `closed`, `unread`, and `ready`, with `by_kind` breakdowns.
+Ready items are open, non-deferred and have no pending trigger. With
 `include_definitions=true`, match each item's `kind` and `kind_version` to
 a definition's `key` and `version` in that page.
 
 Kind fields marked `integration_only` require an administrator or integration
 for writes. A `json` field supports up to 64 KiB of structured data.
 
+Administrators and integrations with edit access can change the `kind` of an
+open, unstarted item in its initial state to a kind enabled on the item's
+board. The supplied fields replace the existing fields and the item pins
+the enabled definition's latest version.
+`force_refresh: true` advances the revision and clears read even if the
+item's content is identical.
+
+`integration_only_update: true` accepts only protected fields. Supply
+`expected_generation` from the item's `storage_generation` (zero when
+omitted) and the current authored `expected_revision`. A successful change
+advances the storage generation and emits an updated event. The authored
+revision, timestamp and read state stay intact. Administrators and
+integrations can also supply `expected_generation` on ordinary edits.
+Every change to a protected field advances the generation.
+
 Imported items supply their original positive `id`, `board_id`, pinned
-`kind_version`, and other historical item fields. Use the state from the
+`kind_version`, `resolved_by_role` when known, and other historical item fields. Use the state from the
 pinned kind, such as `resolved` for a finished preset decision, and
 store the original result in `outcome`. Include any historical annotations
 and receipts. An exact retry returns the current item. A conflicting ID returns
@@ -57,8 +73,23 @@ HTTP 409 with the ID in the message. Imports create no events or notices.
 Each batch action carries `action_id`, `item_id`, `expected_revision`, and
 `action`, plus optional `choice`, `note`, `annotations`, and integration
 `actor`. The action must match a transition in the item's pinned kind.
+Administrators and integrations can include a protected `fields` patch on a
+terminal transition and guard it with `expected_generation`. Kind authors can use `silent_roles` to suppress feedback
+notices for specific roles. Decision and FYI version 2 dismissal accepts
+notes up to 64 KiB. Decision dismissal notifies the recipient when a human
+dismisses it. Agents can dismiss a decision or close a started todo on the
+latest presets when they authored the item or are assigned to it.
+
+On responses and attention requests, administrators and integrations with
+delegation and response grants can supply `as_human` with a registered human
+principal ID. Both the caller and the human need access to the board. The
+human's grants and transition permissions apply, and the receipt or attention
+event records the caller in `relayed_by`. Relayed responses use the same receipt
+namespace as direct human responses.
+
 Reusing an accepted action ID with the exact payload returns the stored
-receipt. A different payload with that ID conflicts. On uncertain delivery,
+receipt, including `original_revision` and `original_updated_at`. A different
+payload with that ID conflicts. On uncertain delivery,
 retry the original payload. On a definitive revision conflict, review the
 current item before submitting a new action ID with its current revision.
 

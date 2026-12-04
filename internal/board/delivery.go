@@ -62,10 +62,10 @@ func parseCrossBoardCursor(cursor string) (sequence, version int64, err error) {
 	return sequence, version, nil
 }
 
-func (s *Service) emit(ctx context.Context, tx *sql.Tx, i Item, op string, now time.Time) error {
+func (s *Service) emit(ctx context.Context, tx *sql.Tx, a access, i Item, op string, now time.Time) error {
 	var id int64
-	err := tx.QueryRowContext(ctx, `INSERT INTO events(board_id,item_id,revision,operation,at) VALUES(?,?,?,?,?) RETURNING id`,
-		i.BoardID, i.ID, i.Revision, op, now.Format(time.RFC3339Nano)).Scan(&id)
+	err := tx.QueryRowContext(ctx, `INSERT INTO events(board_id,item_id,revision,operation,at,principal_id,relayed_by) VALUES(?,?,?,?,?,?,?) RETURNING id`,
+		i.BoardID, i.ID, i.Revision, op, now.Format(time.RFC3339Nano), a.ID, a.relayedBy).Scan(&id)
 	if err != nil {
 		return err
 	}
@@ -170,7 +170,7 @@ func (s *Service) Events(ctx context.Context, cred Credential, boardID int64, cu
 			return out, nil
 		}
 		limit = pageLimit(limit)
-		rows, err := tx.QueryContext(ctx, `SELECT id,board_id,item_id,revision,operation,at FROM events
+		rows, err := tx.QueryContext(ctx, `SELECT id,board_id,item_id,revision,operation,at,principal_id,relayed_by FROM events
 			WHERE board_id IN (SELECT b.id`+accessible+`) AND id>? ORDER BY id LIMIT ?`, append(args, sequence, limit+1)...)
 		if err != nil {
 			return EventPage{}, err
@@ -183,7 +183,7 @@ func (s *Service) Events(ctx context.Context, cred Credential, boardID int64, cu
 			}
 			var e Event
 			var at string
-			if err := rows.Scan(&e.ID, &e.BoardID, &e.ItemID, &e.Revision, &e.Operation, &at); err != nil {
+			if err := rows.Scan(&e.ID, &e.BoardID, &e.ItemID, &e.Revision, &e.Operation, &at, &e.PrincipalID, &e.RelayedBy); err != nil {
 				return EventPage{}, err
 			}
 			e.At, err = time.Parse(time.RFC3339Nano, at)

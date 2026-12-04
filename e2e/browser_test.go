@@ -36,7 +36,7 @@ func TestDecideInChromium(t *testing.T) {
 	})
 	runBrowser(t, f, "decide.cjs", args{
 		"launch": f.reviewURL(t).String(), "responsePath": f.boardPath + "/responses",
-		"agent": f.agent, "stale": stale, "accepted": accepted, "custom": custom,
+		"agent": f.agent, "admin": f.admin, "stale": stale, "accepted": accepted, "custom": custom,
 	})
 	page := call[answers](t, agent, "board_answers", args{"board_id": f.boardID})
 	if len(page.Notices) != 1 || len(page.Notices[0].Feedback) != 1 ||

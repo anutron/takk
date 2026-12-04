@@ -4,7 +4,7 @@ const { chromium } = require("playwright");
 
 async function main() {
   const fixture = JSON.parse(fs.readFileSync(0, "utf8"));
-  const { accepted, agent, custom, launch, responsePath, stale } = fixture;
+  const { accepted, admin, agent, custom, launch, responsePath, stale } = fixture;
   const browser = await chromium.launch({
     executablePath: fixture.executablePath || undefined,
     timeout: 10_000,
@@ -30,7 +30,16 @@ async function main() {
     assert.equal(await card(custom).locator("strong").textContent(), "Review required");
     assert.match(await card(custom).textContent(), /<img src=x onerror=alert\(1\)>/);
     assert.equal(await card(custom).locator("img, a[href^='javascript:']").count(), 0);
-    await card(custom).getByRole("button", { name: "confirm", exact: true }).waitFor();
+    await card(custom).getByRole("button", { name: "confirm", exact: true }).click();
+    const evidence = await page.request.patch(new URL("/api/v1/items/" + custom.id, launch).href, {
+      headers: { Authorization: "Bearer " + admin, Cookie: "" },
+      data: { expected_revision: custom.revision, expected_generation: 0, integration_only_update: true,
+        fields: { evidence: "Fresh evidence" } },
+    });
+    assert.equal(evidence.status(), 200);
+    await card(custom).getByText("Fresh evidence", { exact: true }).waitFor();
+    assert.equal(await card(custom).getByRole("button", { name: "confirm", exact: true }).getAttribute("aria-pressed"), "true");
+    await card(custom).getByRole("button", { name: "Clear queued response", exact: true }).click();
 
     await tab(/Decisions, 2 open/).click();
     for (const item of [stale, accepted]) {

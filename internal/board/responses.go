@@ -23,19 +23,32 @@ type acceptedFeedback struct {
 // Respond submits one board batch. Input and revision failures are reported per
 // action. A storage error aborts the batch, including its receipts and notice.
 func (s *Service) Respond(ctx context.Context, cred Credential, boardID int64, responses []Response) ([]ResponseResult, error) {
-	return authorized(ctx, s, cred, GrantRespond, func(tx *sql.Tx, a access) ([]ResponseResult, error) {
+	return s.RespondAs(ctx, cred, boardID, responses, "")
+}
+
+func (s *Service) RespondAs(ctx context.Context, cred Credential, boardID int64, responses []Response, human string) ([]ResponseResult, error) {
+	return authorized(ctx, s, cred, GrantRespond, func(tx *sql.Tx, caller access) ([]ResponseResult, error) {
 		if len(responses) == 0 || len(responses) > 16 {
 			return nil, ErrInvalid
 		}
-		b, err := s.boardFor(ctx, tx, a, boardID)
+		a, err := humanRelay(ctx, tx, caller, human)
 		if err != nil {
 			return nil, err
+		}
+		b, err := s.boardFor(ctx, tx, caller, boardID)
+		if err != nil {
+			return nil, err
+		}
+		if a.relayedBy != "" {
+			if _, err := s.boardFor(ctx, tx, a, boardID); err != nil {
+				return nil, err
+			}
 		}
 		now := time.Now().UTC()
 		results := make([]ResponseResult, 0, len(responses))
 		var feedback []acceptedFeedback
 		for _, response := range responses {
-			result, notice, err := s.applyResponse(ctx, tx, a, b.ID, response, now)
+			result, notice, err := s.applyResponse(ctx, tx, a, caller, b.ID, response, now)
 			if err != nil {
 				return nil, err
 			}
@@ -78,10 +91,10 @@ func reject(r ResponseResult, err error) (ResponseResult, *acceptedFeedback, err
 	return r, nil, nil
 }
 
-func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a access, boardID int64, response Response, now time.Time) (ResponseResult, *acceptedFeedback, error) {
+func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a, caller access, boardID int64, response Response, now time.Time) (ResponseResult, *acceptedFeedback, error) {
 	out := ResponseResult{ActionID: response.ActionID, ItemID: response.ItemID}
 	if !identifier.MatchString(response.ActionID) || !kindPart.MatchString(response.Action) || response.ItemID <= 0 || response.ExpectedRevision <= 0 ||
-		!validText(response.Choice, 4096, false) || !validText(response.Note, 4096, false) || !ValidBoardAnnotationEnvelope(response.Annotations) {
+		!validText(response.Choice, 4096, false) || !validText(response.Note, 64*1024, false) || !ValidBoardAnnotationEnvelope(response.Annotations) {
 		return reject(out, ErrInvalid)
 	}
 	actor, err := actorFor(ctx, tx, a, response.Actor)
@@ -142,7 +155,14 @@ func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a access, board
 	if !ok {
 		return reject(out, fmt.Errorf("%w: unsupported transition", ErrInvalid))
 	}
+	extendedDismissNote := tr.Key == "dismiss" && k.Version >= 2 && (k.Key == "decision" || k.Key == "fyi")
+	if len(response.Note) > 4096 && !extendedDismissNote {
+		return reject(out, ErrInvalid)
+	}
 	if a.Role != Administrator && (!slices.Contains(tr.Roles, a.Role) || tr.AssigneeOnly && a.Role != Human && i.Assignee != actor) {
+		return reject(out, ErrForbidden)
+	}
+	if a.Role == Agent && tr.AgentAuthorOrAssigneeOnly && i.Author != actor && i.AuthorPrincipal != a.ID && i.Assignee != actor {
 		return reject(out, ErrForbidden)
 	}
 	annotations, outcomes, valid := validateBoardAnnotations(i, k, response.Annotations)
@@ -157,6 +177,10 @@ func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a access, board
 		switch response.Action {
 		case "start", "done", "dropped":
 			return reject(out, ErrForbidden)
+		case "dismiss":
+			if k.Key == "decision" {
+				return reject(out, ErrForbidden)
+			}
 		case "answer":
 			if err := validateSetupAnswer(i, response); err != nil {
 				return reject(out, err)
@@ -164,6 +188,30 @@ func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a access, board
 		}
 	}
 
+	state, _ := k.state(tr.To)
+	if len(response.Fields) > 0 || response.ExpectedGeneration != nil {
+		if !state.Terminal {
+			return reject(out, ErrInvalid)
+		}
+		if err := checkIntegrationPatch(caller, k, response.Fields); err != nil {
+			return reject(out, err)
+		}
+		if err := checkGeneration(i, response.ExpectedGeneration); err != nil {
+			out.Item = &i
+			return reject(out, err)
+		}
+	}
+	if len(response.Fields) > 0 {
+		fields := mergeFields(i.Fields, response.Fields)
+		if err := s.validateFields(ctx, tx, k, i.BoardID, fields); err != nil {
+			if errors.Is(err, ErrInvalid) {
+				return reject(out, err)
+			}
+			return out, nil, err
+		}
+		setItemFields(&i, k, k, fields)
+	}
+	originalUpdatedAt := i.UpdatedAt
 	result := "transitioned"
 	switch tr.Feedback {
 	case FeedbackComment:
@@ -172,7 +220,6 @@ func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a access, board
 		result = "answered"
 	}
 	if tr.Feedback != FeedbackComment {
-		state, _ := k.state(tr.To)
 		i.State, i.Terminal = state.Key, state.Terminal
 		setRevision(&i, now, a, actor)
 		if tr.StampStart {
@@ -183,16 +230,18 @@ func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a access, board
 			result = "resolved"
 			i.Outcome, i.Choice, i.Note = response.Action, response.Choice, response.Note
 			i.ResolvedBy = actorName
+			i.ResolvedByRole = a.Role
 		}
 		setAttention(&i, k)
-		if err := s.saveItem(ctx, tx, i, response.ExpectedRevision, response.Action, now); err != nil {
+		if err := s.saveItem(ctx, tx, a, i, response.ExpectedRevision, response.Action, now); err != nil {
 			return out, nil, err
 		}
-	} else if err := s.emit(ctx, tx, i, response.Action, now); err != nil {
+	} else if err := s.emit(ctx, tx, a, i, response.Action, now); err != nil {
 		return out, nil, err
 	}
-	receipt = Receipt{ActionID: response.ActionID, OriginalRevision: response.ExpectedRevision, Action: response.Action, Result: result,
-		Item: i, Choice: response.Choice, Note: response.Note, Annotations: annotations, AnnotationOutcomes: outcomes, PrincipalID: a.ID, Actor: actor, At: now}
+	receipt = Receipt{ActionID: response.ActionID, OriginalRevision: response.ExpectedRevision, OriginalUpdatedAt: originalUpdatedAt, Action: response.Action, Result: result,
+		Item: i, Choice: response.Choice, Note: response.Note, Annotations: annotations, AnnotationOutcomes: outcomes,
+		PrincipalID: a.ID, Actor: actor, RelayedBy: a.relayedBy, At: now}
 	raw, err = json.Marshal(receipt)
 	if err != nil {
 		return out, nil, err
@@ -202,7 +251,7 @@ func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a access, board
 		return out, nil, err
 	}
 	out.Outcome, out.Receipt, out.AnnotationOutcomes = result, &receipt, outcomes
-	if tr.Feedback == FeedbackSilent || i.AuthorPrincipal == onboardingPrincipal {
+	if tr.Feedback == FeedbackSilent || slices.Contains(tr.SilentRoles, a.Role) || i.AuthorPrincipal == onboardingPrincipal {
 		return out, nil, nil
 	}
 	ref := ReceiptRef{ActionID: response.ActionID, Action: response.Action, PrincipalID: a.ID, Actor: actorName, ItemID: i.ID, Result: result}

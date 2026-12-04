@@ -953,11 +953,6 @@
     }
     for(const [node,left,top] of offsets)if(node.scrollLeft!==left||node.scrollTop!==top)node.scrollTo({left,top,behavior:'instant'});
   }
-  function authored(i){
-    const fields={...i.fields};
-    if(L.isCompletion(i.kind))delete fields.trigger_pending;
-    return JSON.stringify([i.revision,i.kind,i.kind_version,i.subject,i.body,fields]);
-  }
   function flagLiveEdit(r,revision){
     const d=r.draft;
     if(!r.changed){
@@ -1000,10 +995,10 @@
         continue;
       }
       const owner=rowFor(r.role),item=current.item;
-      if(r.closed&&!r.elsewhere&&!r.unavailable&&(r.recovery||r.status&&r.item.revision===item.revision&&authored(r.item)===authored(item)))continue;
+      if(r.closed&&!r.elsewhere&&!r.unavailable&&(r.recovery||r.status&&r.item.revision===item.revision))continue;
       if(r.closed||r.unavailable||JSON.stringify(r.item)!==JSON.stringify(item))changed.add(k);
       const previous=r.item.revision;
-      const edited=r.legacy?r.item.revision!==item.revision:authored(r.item)!==authored(item);
+      const edited=previous!==item.revision;
       if(r.legacy){
         if(item.kind==='decision'&&r.draft.action==='answer'&&!r.draft.choice&&r.draft.note.trim())r.draft.choice='other';
         delete r.legacy;

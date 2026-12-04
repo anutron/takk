@@ -123,13 +123,15 @@ type MigrateItemRequest struct {
 
 // AttentionRequest changes exactly one of Read and Deferred.
 type AttentionRequest struct {
-	ExpectedRevision int64 `json:"expected_revision"`
-	Read             *bool `json:"read,omitempty"`
-	Deferred         *bool `json:"deferred,omitempty"`
+	ExpectedRevision int64  `json:"expected_revision"`
+	Read             *bool  `json:"read,omitempty"`
+	Deferred         *bool  `json:"deferred,omitempty"`
+	AsHuman          string `json:"as_human,omitempty"`
 }
 
 type ResponsesRequest struct {
 	Actions []Response `json:"actions"`
+	AsHuman string     `json:"as_human,omitempty"`
 }
 
 type ResponsesResult struct {

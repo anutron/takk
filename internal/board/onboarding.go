@@ -195,7 +195,7 @@ func (s *Service) resolveSetupItem(ctx context.Context, tx *sql.Tx, boardID, ite
 	if item.Terminal {
 		return nil
 	}
-	result, _, err := s.applyResponse(ctx, tx, setupActor, boardID, Response{
+	result, _, err := s.applyResponse(ctx, tx, setupActor, setupActor, boardID, Response{
 		ActionID: fmt.Sprintf("setup-done-%d", itemID), ItemID: itemID,
 		ExpectedRevision: item.Revision, Action: "done", Note: note,
 	}, time.Now().UTC())
@@ -245,7 +245,7 @@ func (s *Service) addSetupKinds(ctx context.Context, tx *sql.Tx, keys []string) 
 		if !custom {
 			continue
 		}
-		k, _ := presets("fyi")
+		k, _ := presets("fyi", 1)
 		k.Key, k.Label, k.Purpose = key, strings.ReplaceAll(name, "-", " "), "Share a project update for this custom category."
 		raw, err := json.Marshal(k)
 		if err != nil {

@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -106,7 +107,16 @@ func (c *Client) MigrateItem(ctx context.Context, id int64, input MigrateItemReq
 }
 
 func (c *Client) Respond(ctx context.Context, id int64, actions []Response) (ResponsesResult, error) {
-	return call[ResponsesResult](ctx, c, http.MethodPost, boardPath(id)+"/responses", nil, ResponsesRequest{actions})
+	return call[ResponsesResult](ctx, c, http.MethodPost, boardPath(id)+"/responses", nil, ResponsesRequest{Actions: actions})
+}
+
+// RespondAsHuman submits actions using a registered human's permissions and receipt identity.
+func (c *Client) RespondAsHuman(ctx context.Context, id int64, humanPrincipalID string, actions []Response) (ResponsesResult, error) {
+	if humanPrincipalID == "" {
+		return ResponsesResult{}, errors.New("a human principal ID is required to relay responses")
+	}
+	return call[ResponsesResult](ctx, c, http.MethodPost, boardPath(id)+"/responses", nil,
+		ResponsesRequest{Actions: actions, AsHuman: humanPrincipalID})
 }
 
 func (c *Client) GetReceipt(ctx context.Context, id int64, actionID, author string) (Receipt, error) {
