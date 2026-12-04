@@ -34,14 +34,14 @@ func main() {
 		}
 	}
 
-	if args[0] == "serve" || args[0] == "token" {
+	if args[0] == "serve" || args[0] == "token" || args[0] == "decide" {
 		if err := run(args); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
 	}
-	fmt.Fprintf(os.Stderr, "usage: %s [serve | token | --help | --version]\n", brand.Name)
+	fmt.Fprintf(os.Stderr, "usage: %s [serve | token | decide | --help | --version]\n", brand.Name)
 	os.Exit(2)
 }
 
@@ -54,6 +54,9 @@ func run(args []string) error {
 	cfg, err := config.Load()
 	if err != nil {
 		return err
+	}
+	if args[0] == "decide" {
+		return decideCommand(ctx, cfg, args[1:], os.Stdout, os.Stderr)
 	}
 	if err := os.MkdirAll(cfg.DataDir, 0700); err != nil {
 		return err
@@ -74,9 +77,10 @@ func run(args []string) error {
 }
 
 func printHelp() {
-	fmt.Printf("Usage: %s [serve | token | --help | --version]\n\n", brand.Name)
+	fmt.Printf("Usage: %s [serve | token | decide | --help | --version]\n\n", brand.Name)
 	fmt.Println("  serve     Run the board service")
 	fmt.Println("  token     Manage local credentials with create, list or revoke")
+	fmt.Println("  decide    Print a one-time URL for reviewing one or more boards")
 	fmt.Println("  --help     Show usage")
 	fmt.Println("  --version  Print the version")
 }

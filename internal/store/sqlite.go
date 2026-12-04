@@ -155,4 +155,15 @@ CREATE TABLE notice_recipients (
 );
 CREATE INDEX notices_by_board ON notices(board_id, id);
 CREATE INDEX notices_by_recipient ON notice_recipients(recipient, notice_id) WHERE acked = 0;
+`, `
+CREATE TABLE human_sessions (
+	ticket_digest BLOB PRIMARY KEY,
+	ticket_expires INTEGER NOT NULL,
+	session_digest BLOB UNIQUE,
+	session_expires INTEGER NOT NULL DEFAULT 0,
+	issuer_token TEXT NOT NULL REFERENCES tokens(id),
+	principal_id TEXT NOT NULL REFERENCES principals(id),
+	board_ids TEXT NOT NULL,
+	csrf TEXT
+);
 `}

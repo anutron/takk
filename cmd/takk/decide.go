@@ -1,0 +1,98 @@
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"time"
+
+	"github.com/anutron/takk/internal/api"
+	"github.com/anutron/takk/internal/board"
+	"github.com/anutron/takk/internal/brand"
+	"github.com/anutron/takk/internal/config"
+)
+
+func init() {
+	mounts = append(mounts, func(mux *http.ServeMux, service *board.Service) error {
+		api.Mount(mux, service)
+		return nil
+	})
+}
+
+func decideCommand(ctx context.Context, cfg config.Config, args []string, out, errOut io.Writer) error {
+	tokenEnv := brand.EnvPrefix() + "TOKEN"
+	flags := flag.NewFlagSet(brand.Name+" decide", flag.ContinueOnError)
+	flags.SetOutput(errOut)
+	principal := flags.String("principal", "", "registered human for an administrator-issued ticket")
+	flags.Usage = func() {
+		fmt.Fprintf(errOut, "Usage: %s decide [-principal id] board-id [board-id ...]\n", brand.Name)
+		fmt.Fprintf(errOut, "Prints a one-time review URL using the credential in %s.\n", tokenEnv)
+		flags.PrintDefaults()
+	}
+	if err := flags.Parse(args); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			return nil
+		}
+		return err
+	}
+	if flags.NArg() < 1 || flags.NArg() > board.MaxReviewBoards {
+		return fmt.Errorf("provide between 1 and %d board IDs", board.MaxReviewBoards)
+	}
+	input := struct {
+		Principal string  `json:"principal_id,omitempty"`
+		Boards    []int64 `json:"board_ids"`
+	}{Principal: *principal}
+	for _, arg := range flags.Args() {
+		id, err := strconv.ParseInt(arg, 10, 64)
+		if err != nil || id <= 0 {
+			return errors.New("board IDs must be positive integers")
+		}
+		input.Boards = append(input.Boards, id)
+	}
+	token := os.Getenv(tokenEnv)
+	if token == "" {
+		return fmt.Errorf("set %s to a human credential or an administrator credential with -principal", tokenEnv)
+	}
+	body, err := json.Marshal(input)
+	if err != nil {
+		return err
+	}
+	origin := url.URL{Scheme: "http", Host: cfg.Address()}
+	endpoint := origin.JoinPath("/api/v1/human-tickets")
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, endpoint.String(), bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	client := http.Client{Timeout: 5 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	res, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer res.Body.Close()
+	if res.StatusCode != http.StatusCreated {
+		return fmt.Errorf("could not mint review ticket (%s)", res.Status)
+	}
+	var ticket struct {
+		Ticket string `json:"ticket"`
+	}
+	if err := json.NewDecoder(io.LimitReader(res.Body, 4096)).Decode(&ticket); err != nil || len(ticket.Ticket) != 43 {
+		return errors.New("service returned an invalid review ticket")
+	}
+	origin.Path = "/decide"
+	if len(input.Boards) == 1 {
+		origin.RawQuery = url.Values{"board": {strconv.FormatInt(input.Boards[0], 10)}}.Encode()
+	}
+	origin.Fragment = url.Values{"ticket": {ticket.Ticket}}.Encode()
+	_, err = fmt.Fprintln(out, origin.String())
+	return err
+}

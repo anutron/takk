@@ -65,7 +65,10 @@ type Principal struct {
 	Grants  Grant
 }
 
-type Credential struct{ secret string }
+type Credential struct {
+	secret  string
+	browser bool
+}
 
 func Bearer(secret string) Credential { return Credential{secret: secret} }
 func (Credential) String() string     { return "[redacted credential]" }
@@ -140,12 +143,13 @@ type UpdateInput struct {
 }
 
 type ListFilter struct {
-	Kind            string
-	State           string
-	IncludeClosed   bool
-	IncludeDeferred bool
-	AfterID         int64
-	Limit           int
+	Kind               string
+	State              string
+	IncludeClosed      bool
+	IncludeDeferred    bool
+	AfterID            int64
+	Limit              int
+	IncludeDefinitions bool
 }
 
 type ItemCounts struct {
@@ -161,10 +165,11 @@ type Counts struct {
 }
 
 type Snapshot struct {
-	Items  []Item `json:"items"`
-	Counts Counts `json:"counts"`
-	Cursor string `json:"cursor"`
-	NextID int64  `json:"next_id,omitempty"`
+	Items       []Item `json:"items"`
+	Counts      Counts `json:"counts"`
+	Cursor      string `json:"cursor"`
+	NextID      int64  `json:"next_id,omitempty"`
+	Definitions []Kind `json:"definitions,omitempty"`
 }
 
 type Response struct {

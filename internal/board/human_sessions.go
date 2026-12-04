@@ -1,0 +1,190 @@
+package board
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+const (
+	HumanTicketLifetime  = 90 * time.Second
+	HumanSessionLifetime = 8 * time.Hour
+	MaxReviewBoards      = 32
+)
+
+// BrowserSession credentials are accepted through the browser adapter only.
+func BrowserSession(secret string) Credential {
+	return Credential{secret: secret, browser: true}
+}
+
+type HumanSession struct {
+	PrincipalID string    `json:"principal_id"`
+	CSRF        string    `json:"csrf"`
+	CanRespond  bool      `json:"can_respond"`
+	ExpiresAt   time.Time `json:"expires_at"`
+}
+
+type sessionAccess struct {
+	HumanSession
+	access access
+}
+
+func randomSecret() (string, error) {
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(raw[:]), nil
+}
+
+// MintHumanTicket gives an existing human access to an explicit board set.
+// A human can mint for themselves. An unrestricted administrator can mint
+// on behalf of a registered human, whose membership and grants still apply.
+func (s *Service) MintHumanTicket(ctx context.Context, cred Credential, principal string, ids []int64) (string, error) {
+	return authorized(ctx, s, cred, GrantRead, func(tx *sql.Tx, issuer access) (string, error) {
+		if cred.browser {
+			return "", ErrForbidden
+		}
+		reviewer := issuer
+		switch {
+		case issuer.Role == Human && (principal == "" || principal == issuer.ID):
+		case issuer.Role == Administrator && issuer.boardID == 0 && identifier.MatchString(principal):
+			p, err := readPrincipal(ctx, tx, principal)
+			if errors.Is(err, sql.ErrNoRows) {
+				return "", ErrNotFound
+			}
+			if err != nil {
+				return "", err
+			}
+			reviewer = access{Principal: p}
+		default:
+			return "", ErrForbidden
+		}
+		if reviewer.Role != Human || !reviewer.has(GrantRead) {
+			return "", ErrForbidden
+		}
+		if len(ids) == 0 || len(ids) > MaxReviewBoards {
+			return "", ErrInvalid
+		}
+		seen := make(map[int64]bool, len(ids))
+		for _, id := range ids {
+			if id <= 0 || seen[id] {
+				return "", ErrInvalid
+			}
+			seen[id] = true
+			if _, err := s.boardFor(ctx, tx, reviewer, id); err != nil {
+				return "", err
+			}
+		}
+		now := time.Now()
+		ticket, err := randomSecret()
+		if err != nil {
+			return "", err
+		}
+		scope, err := json.Marshal(ids)
+		if err != nil {
+			return "", err
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM human_sessions
+			WHERE (session_digest IS NULL AND ticket_expires<=?)
+			OR (session_digest IS NOT NULL AND session_expires<=?)`, now.UnixNano(), now.UnixNano()); err != nil {
+			return "", err
+		}
+		digest, source := sha256.Sum256([]byte(ticket)), sha256.Sum256([]byte(cred.secret))
+		_, err = tx.ExecContext(ctx, `INSERT INTO human_sessions(ticket_digest,ticket_expires,issuer_token,principal_id,board_ids)
+			SELECT ?,?,id,?,? FROM tokens WHERE digest=?`, digest[:], now.Add(HumanTicketLifetime).UnixNano(), reviewer.ID, string(scope), source[:])
+		return ticket, err
+	})
+}
+
+// ExchangeHumanTicket consumes the ticket and creates a browser-only session
+// in one transaction. A revoked or expired issuing credential ends the session.
+func (s *Service) ExchangeHumanTicket(ctx context.Context, ticket string) (string, HumanSession, error) {
+	if len(ticket) != 43 {
+		return "", HumanSession{}, ErrUnauthenticated
+	}
+	secret, err := randomSecret()
+	if err != nil {
+		return "", HumanSession{}, err
+	}
+	csrf, err := randomSecret()
+	if err != nil {
+		return "", HumanSession{}, err
+	}
+	cred := BrowserSession(secret)
+	session, err := transact(ctx, s.db, func(tx *sql.Tx) (HumanSession, error) {
+		now := time.Now()
+		ticketDigest, sessionDigest := sha256.Sum256([]byte(ticket)), sha256.Sum256([]byte(secret))
+		var consumed int
+		err := tx.QueryRowContext(ctx, `UPDATE human_sessions SET session_digest=?,session_expires=?,csrf=?
+			WHERE ticket_digest=? AND session_digest IS NULL AND ticket_expires>? RETURNING 1`,
+			sessionDigest[:], now.Add(HumanSessionLifetime).UnixNano(), csrf, ticketDigest[:], now.UnixNano()).Scan(&consumed)
+		if errors.Is(err, sql.ErrNoRows) {
+			return HumanSession{}, ErrUnauthenticated
+		}
+		if err != nil {
+			return HumanSession{}, err
+		}
+		review, err := readHumanSession(ctx, tx, cred, GrantRead)
+		if err != nil {
+			return HumanSession{}, err
+		}
+		// All reads will still recheck membership, including any changes
+		// made after exchange. Refuse exchange if access is already gone.
+		args := s.boardArgs(review.access)
+		var allowed bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM boards b WHERE 1=1`+boardAccess+`)`, args...).Scan(&allowed); err != nil {
+			return HumanSession{}, err
+		}
+		if !allowed {
+			return HumanSession{}, ErrForbidden
+		}
+		return review.HumanSession, nil
+	})
+	if err != nil {
+		return "", HumanSession{}, err
+	}
+	return secret, session, nil
+}
+
+func readHumanSession(ctx context.Context, tx *sql.Tx, cred Credential, grant Grant) (sessionAccess, error) {
+	var out sessionAccess
+	if !cred.browser || len(cred.secret) != 43 {
+		return out, ErrUnauthenticated
+	}
+	digest := sha256.Sum256([]byte(cred.secret))
+	now := time.Now().UnixNano()
+	var expires int64
+	err := tx.QueryRowContext(ctx, `SELECT p.id,p.grants,h.board_ids,h.csrf,
+		CASE WHEN t.expires_at=0 THEN h.session_expires ELSE min(h.session_expires,t.expires_at) END
+		FROM human_sessions h JOIN principals p ON p.id=h.principal_id JOIN tokens t ON t.id=h.issuer_token
+		WHERE h.session_digest=? AND h.session_expires>? AND p.role='human'
+		AND t.revoked=0 AND (t.expires_at=0 OR t.expires_at>?)`, digest[:], now, now).
+		Scan(&out.access.ID, &out.access.Grants, &out.access.browserBoards, &out.CSRF, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return out, ErrUnauthenticated
+	}
+	if err != nil {
+		return out, err
+	}
+	out.access.Role = Human
+	out.access.Grants &= GrantRead | GrantRespond
+	if !out.access.has(grant) {
+		return out, ErrForbidden
+	}
+	out.PrincipalID, out.CanRespond = out.access.ID, out.access.has(GrantRespond)
+	out.ExpiresAt = time.Unix(0, expires).UTC()
+	return out, nil
+}
+
+func (s *Service) HumanSession(ctx context.Context, cred Credential) (HumanSession, error) {
+	return transact(ctx, s.db, func(tx *sql.Tx) (HumanSession, error) {
+		session, err := readHumanSession(ctx, tx, cred, GrantRead)
+		return session.HumanSession, err
+	})
+}

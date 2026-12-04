@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="referrer" content="no-referrer">
+  <title>Decide</title>
+  <link rel="stylesheet" href="/decide/style.css">
+  <script src="/decide/markup.js" defer></script>
+  <script src="/decide/app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <h1>Decide</h1>
+    <button id="refresh" type="button" hidden>Refresh</button>
+  </header>
+  <div id="messages">
+    <p id="status" role="status" aria-live="polite"></p>
+    <p id="live-status" role="status"></p>
+  </div>
+  <div class="workspace">
+    <nav id="boards" aria-label="Boards"></nav>
+    <main id="main" aria-label="Board items">
+      <div id="tabs" class="tabs" aria-label="Kinds"></div>
+      <div id="views" class="views" aria-label="Item status"></div>
+      <section id="cards" aria-label="Items"></section>
+      <section id="recovery" aria-label="Draft recovery"></section>
+    </main>
+  </div>
+  <footer id="controls" hidden>
+    <button id="review" type="button">Review queued</button>
+    <button id="copy" type="button">Copy responses</button>
+    <button id="submit" type="button">Submit</button>
+    <button id="submit-close" class="primary" type="button">Submit &amp; close</button>
+  </footer>
+  <dialog id="queue" aria-labelledby="queue-title">
+    <h2 id="queue-title">Queued responses</h2>
+    <div id="queue-list"></div>
+    <button id="queue-close" type="button">Close</button>
+  </dialog>
+  <dialog id="annotation" aria-labelledby="annotation-title">
+    <h2 id="annotation-title">Annotate selection</h2>
+    <blockquote id="selection-quote"></blockquote>
+    <label for="annotation-note">Annotation note</label>
+    <textarea id="annotation-note" maxlength="4096" rows="3"></textarea>
+    <p id="annotation-error" class="hint" role="alert"></p>
+    <div class="row">
+      <button id="save-comment" type="button">Save comment</button>
+      <button id="save-deletion" type="button">Suggest deletion</button>
+      <button id="annotation-close" type="button">Cancel</button>
+    </div>
+  </dialog>
+  <dialog id="copy-fallback" aria-labelledby="copy-title">
+    <h2 id="copy-title">Copy responses</h2>
+    <textarea id="copy-text" readonly rows="6" aria-label="Response text"></textarea>
+    <button id="copy-close" type="button">Close</button>
+  </dialog>
+  <button id="annotate-selection" type="button" hidden>Annotate selection</button>
+</body>
+</html>

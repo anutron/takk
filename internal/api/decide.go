@@ -1,0 +1,133 @@
+package api
+
+import (
+	"crypto/subtle"
+	"embed"
+	"net"
+	"net/http"
+	"strconv"
+	"time"
+
+	"github.com/anutron/takk/internal/board"
+)
+
+const sessionCookie = "board_review"
+
+//go:embed static/decide.html static/app.js static/markup.js static/style.css
+var decideAssets embed.FS
+
+func mountDecide(mux *http.ServeMux) {
+	for _, asset := range []struct{ path, file, contentType string }{
+		{"/decide", "static/decide.html", "text/html; charset=utf-8"},
+		{"/decide/app.js", "static/app.js", "text/javascript; charset=utf-8"},
+		{"/decide/markup.js", "static/markup.js", "text/javascript; charset=utf-8"},
+		{"/decide/style.css", "static/style.css", "text/css; charset=utf-8"},
+	} {
+		data, err := decideAssets.ReadFile(asset.file)
+		if err != nil {
+			panic(err)
+		}
+		mux.HandleFunc("GET "+asset.path, func(w http.ResponseWriter, r *http.Request) {
+			noStore(w)
+			w.Header().Set("Content-Security-Policy", "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'")
+			w.Header().Set("Referrer-Policy", "no-referrer")
+			w.Header().Set("Content-Type", asset.contentType)
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			if r.Method != http.MethodHead {
+				_, _ = w.Write(data)
+			}
+		})
+	}
+}
+
+func (s server) humanTicket(r request) {
+	var input struct {
+		PrincipalID string  `json:"principal_id"`
+		BoardIDs    []int64 `json:"board_ids"`
+	}
+	if !r.read(&input) {
+		return
+	}
+	ticket, err := s.service.MintHumanTicket(r.Context(), r.cred, input.PrincipalID, input.BoardIDs)
+	reply(r.ResponseWriter, http.StatusCreated, struct {
+		Ticket string `json:"ticket"`
+	}{ticket}, err)
+}
+
+func reviewOrigin(r *http.Request) string {
+	host := r.Host
+	if name, _, err := net.SplitHostPort(host); err == nil {
+		host = name
+	}
+	if host != "127.0.0.1" && host != "localhost" {
+		return ""
+	}
+	scheme := "http"
+	if r.TLS != nil {
+		scheme = "https"
+	}
+	return scheme + "://" + r.Host
+}
+
+func sameOrigin(r *http.Request) bool {
+	origin := reviewOrigin(r)
+	return origin != "" && r.Header.Get("Origin") == origin
+}
+
+func (s server) exchangeTicket(w http.ResponseWriter, r *http.Request) {
+	noStore(w)
+	if !sameOrigin(r) {
+		fail(w, board.ErrForbidden)
+		return
+	}
+	var input struct {
+		Ticket string `json:"ticket"`
+	}
+	if !readJSON(w, r, &input) {
+		return
+	}
+	secret, session, err := s.service.ExchangeHumanTicket(r.Context(), input.Ticket)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	http.SetCookie(w, &http.Cookie{
+		Name: sessionCookie, Value: secret, Path: prefix + "/", Expires: session.ExpiresAt,
+		MaxAge:   max(1, int(time.Until(session.ExpiresAt).Seconds())),
+		SameSite: http.SameSiteStrictMode, HttpOnly: true, Secure: r.TLS != nil,
+	})
+	reply(w, http.StatusCreated, session, nil)
+}
+
+func (s server) browserSession(r *http.Request) (board.Credential, board.HumanSession, error) {
+	cookie, err := r.Cookie(sessionCookie)
+	if err != nil || reviewOrigin(r) == "" {
+		return board.Credential{}, board.HumanSession{}, board.ErrUnauthenticated
+	}
+	cred := board.BrowserSession(cookie.Value)
+	session, err := s.service.HumanSession(r.Context(), cred)
+	return cred, session, err
+}
+
+func (s server) currentSession(w http.ResponseWriter, r *http.Request) {
+	noStore(w)
+	_, session, err := s.browserSession(r)
+	reply(w, http.StatusOK, session, err)
+}
+
+func (s server) browserCredential(r *http.Request) (board.Credential, error) {
+	cred, session, err := s.browserSession(r)
+	if err != nil {
+		return cred, err
+	}
+	csrf := r.Header.Get("X-CSRF-Token")
+	mutation := r.Method != http.MethodGet && r.Method != http.MethodHead
+	validCSRF := subtle.ConstantTimeCompare([]byte(csrf), []byte(session.CSRF)) == 1
+	if mutation && (!sameOrigin(r) || !validCSRF) {
+		return cred, board.ErrForbidden
+	}
+	if !mutation && csrf != "" && !validCSRF {
+		return cred, board.ErrUnauthenticated
+	}
+	return cred, nil
+}

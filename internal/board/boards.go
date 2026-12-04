@@ -29,7 +29,8 @@ func scanBoard(row interface{ Scan(...any) error }) (boardRecord, error) {
 
 // Scope checks go through the same SQL predicate for collection and direct
 // reads. A denied membership can override a derived project/session membership.
-const boardAccess = ` AND b.namespace=? AND (?=0 OR b.id=?) AND (
+const boardAccess = ` AND b.namespace=? AND (?=0 OR b.id=?) AND
+	(?='' OR b.id IN (SELECT value FROM json_each(NULLIF(?,'')))) AND (
 	?='administrator' OR COALESCE(
 		(SELECT allowed FROM members WHERE board_id=b.id AND principal_id=?),
 		b.owner=? OR (? IN ('agent','integration') AND b.mode=? AND b.ownership_key=? AND ?<>'')
@@ -38,7 +39,7 @@ const boardAccess = ` AND b.namespace=? AND (?=0 OR b.id=?) AND (
 
 func (s *Service) boardArgs(a access) []any {
 	key, _, _ := s.ownership(a)
-	return []any{s.settings.Namespace, a.boardID, a.boardID, a.Role, a.ID, a.ID, a.Role, s.settings.Mode, key, key}
+	return []any{s.settings.Namespace, a.boardID, a.boardID, a.browserBoards, a.browserBoards, a.Role, a.ID, a.ID, a.Role, s.settings.Mode, key, key}
 }
 
 func (s *Service) boardFor(ctx context.Context, tx *sql.Tx, a access, id int64) (boardRecord, error) {
@@ -144,7 +145,7 @@ func (s *Service) selectBoard(ctx context.Context, tx *sql.Tx, a access, id int6
 
 func (s *Service) SelectBoard(ctx context.Context, cred Credential, id int64) error {
 	_, err := authorized(ctx, s, cred, GrantRead, func(tx *sql.Tx, a access) (struct{}, error) {
-		if !s.settings.AllowOverride || a.boardID != 0 || a.Session == "" {
+		if !s.settings.AllowOverride || a.boardID != 0 || a.browserBoards != "" || a.Session == "" {
 			return struct{}{}, ErrForbidden
 		}
 		if id == 0 {
