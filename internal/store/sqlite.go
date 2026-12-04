@@ -182,4 +182,6 @@ WHERE role='agent' AND grants=143 AND (id=('agent-' || project) OR id GLOB 'sess
 `, `
 ALTER TABLE onboarding ADD COLUMN domain_todos TEXT;
 UPDATE boards SET kinds='["decision","action","fyi","todo"]' WHERE mode='onboarding';
+`, `
+ALTER TABLE human_sessions ADD COLUMN ticket_origin TEXT;
 `}

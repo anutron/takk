@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/argus-foundry/takk/internal/api"
 	"github.com/argus-foundry/takk/internal/board"
 	"github.com/argus-foundry/takk/internal/config"
 )
@@ -75,6 +76,10 @@ func runServerWithSetup(ctx context.Context, cfg config.Config, service *board.S
 		defer os.Remove(filepath.Join(cfg.DataDir, serverPIDFile))
 		record.install(mux, stop)
 		instance = record.instance()
+		api.MountDomainHandoff(mux, service, func(ctx context.Context) bool {
+			current, err := config.LoadFor(cfg.DataDir)
+			return err == nil && current.UsesDomain() && setupDomainHealthy(ctx, setup.client, current.ReviewOrigin(), instance)
+		})
 		done := make(chan struct{})
 		go func() {
 			defer close(done)

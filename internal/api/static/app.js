@@ -239,6 +239,19 @@
   function localReviewInstructions(target){
     target.append('From your project, run ',el('code','',reviewCommand),' and open the one-use link it prints. For a checkout install, use ',el('code','','./quickstart.sh --no-demo --no-browser'),'.');
   }
+  async function openReviewOnDomain(control){
+    control.disabled=true;
+    try{
+      const {url}=await api('/human-sessions/domain-handoff','POST');
+      const target=new URL(url);
+      if(target.origin!=='https://'+domainHost||target.pathname!=='/decide')throw Error('Unexpected review address.');
+      if(selected)target.searchParams.set('board',selected);
+      location.assign(target.href);
+    }catch{
+      message('Could not open the new address. Try again or use the terminal command on the card.');
+      control.disabled=false;
+    }
+  }
   function expire(){
     if(finished)return;
     expired=true;session=null;stopWatching();$('updates').hidden=true;
@@ -520,10 +533,13 @@
       const read=button('Mark read',()=>setAttention(r,{read:true}),'btn ghost');
       read.disabled=busy||expired||!!d.sent;tools.append(read);
     }
-    count.append(tools);card.append(count,fmt('h2','',i.subject));const body=el('div','situation'),bodyMarkup=L.markup(i.body,document,true);body.append(done?bodyMarkup:selectable(r,'body',bodyMarkup));card.append(body);if(attention(r)&&r.status)card.append(el('p','hint item-status',r.status));
-    if(i.setup&&i.kind==='fyi'&&domainHost&&reviewCommand&&i.subject==='Your board now lives at https://'+domainHost){
-      const help=el('p','subtle','Your localhost review session stays on that address. ');
-      localReviewInstructions(help);body.append(help);
+    const domainReady=i.setup&&i.kind==='fyi'&&domainHost&&reviewCommand&&i.subject==='Your board now lives at https://'+domainHost;
+    count.append(tools);card.append(count,domainReady?el('h2','',i.subject):fmt('h2','',i.subject));const body=el('div','situation'),bodyMarkup=L.markup(i.body,document,true);body.append(done?bodyMarkup:selectable(r,'body',bodyMarkup));card.append(body);if(attention(r)&&r.status)card.append(el('p','hint item-status',r.status));
+    if(domainReady&&['127.0.0.1','localhost',localHost].includes(location.hostname)){
+      const open=button('Open on the new address',()=>openReviewOnDomain(open));
+      open.disabled=!session||expired;
+      const help=el('p','subtle','To open the new address from a terminal, get a fresh review link. ');
+      localReviewInstructions(help);body.append(open,help);
     }
     if(done){
       const meta=el('div','meta');if(i.blocking)meta.append(el('span','pill blocking','Blocking'));

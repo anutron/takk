@@ -90,9 +90,7 @@ func (s *Service) MintHumanTicket(ctx context.Context, cred Credential, principa
 		if err != nil {
 			return "", err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM human_sessions
-			WHERE (session_digest IS NULL AND ticket_expires<=?)
-			OR (session_digest IS NOT NULL AND session_expires<=?)`, now.UnixNano(), now.UnixNano()); err != nil {
+		if err := pruneHumanSessions(ctx, tx, now); err != nil {
 			return "", err
 		}
 		digest, source := sha256.Sum256([]byte(ticket)), sha256.Sum256([]byte(cred.secret))
@@ -102,9 +100,45 @@ func (s *Service) MintHumanTicket(ctx context.Context, cred Credential, principa
 	})
 }
 
+func pruneHumanSessions(ctx context.Context, tx *sql.Tx, now time.Time) error {
+	_, err := tx.ExecContext(ctx, `DELETE FROM human_sessions
+		WHERE (session_digest IS NULL AND ticket_expires<=?)
+		OR (session_digest IS NOT NULL AND session_expires<=?)`, now.UnixNano(), now.UnixNano())
+	return err
+}
+
+// MintReviewHandoff copies an existing browser session's scope and deadline
+// into a one-use ticket for the destination origin verified by the adapter.
+func (s *Service) MintReviewHandoff(ctx context.Context, cred Credential, origin string) (string, error) {
+	return transact(ctx, s.db, func(tx *sql.Tx) (string, error) {
+		review, err := readHumanSession(ctx, tx, cred, GrantRead)
+		if err != nil {
+			return "", err
+		}
+		now := time.Now()
+		expiry := now.Add(HumanTicketLifetime)
+		if review.ExpiresAt.Before(expiry) {
+			expiry = review.ExpiresAt
+		}
+		ticket, err := randomSecret()
+		if err != nil {
+			return "", err
+		}
+		if err := pruneHumanSessions(ctx, tx, now); err != nil {
+			return "", err
+		}
+		digest, source := sha256.Sum256([]byte(ticket)), sha256.Sum256([]byte(cred.secret))
+		_, err = tx.ExecContext(ctx, `INSERT INTO human_sessions
+			(ticket_digest,ticket_expires,issuer_token,principal_id,board_ids,ticket_origin,session_expires)
+			SELECT ?,?,issuer_token,principal_id,board_ids,?,? FROM human_sessions WHERE session_digest=?`,
+			digest[:], expiry.UnixNano(), origin, review.ExpiresAt.UnixNano(), source[:])
+		return ticket, err
+	})
+}
+
 // ExchangeHumanTicket consumes the ticket and creates a browser-only session
 // in one transaction. A revoked or expired issuing credential ends the session.
-func (s *Service) ExchangeHumanTicket(ctx context.Context, ticket string) (string, HumanSession, error) {
+func (s *Service) ExchangeHumanTicket(ctx context.Context, ticket, origin string) (string, HumanSession, error) {
 	if len(ticket) != 43 {
 		return "", HumanSession{}, ErrUnauthenticated
 	}
@@ -120,10 +154,13 @@ func (s *Service) ExchangeHumanTicket(ctx context.Context, ticket string) (strin
 	session, err := transact(ctx, s.db, func(tx *sql.Tx) (HumanSession, error) {
 		now := time.Now()
 		ticketDigest, sessionDigest := sha256.Sum256([]byte(ticket)), sha256.Sum256([]byte(secret))
+		expiry := now.Add(HumanSessionLifetime).UnixNano()
 		var consumed int
-		err := tx.QueryRowContext(ctx, `UPDATE human_sessions SET session_digest=?,session_expires=?,csrf=?
-			WHERE ticket_digest=? AND session_digest IS NULL AND ticket_expires>? RETURNING 1`,
-			sessionDigest[:], now.Add(HumanSessionLifetime).UnixNano(), csrf, ticketDigest[:], now.UnixNano()).Scan(&consumed)
+		err := tx.QueryRowContext(ctx, `UPDATE human_sessions SET session_digest=?,
+			session_expires=CASE WHEN session_expires=0 THEN ? ELSE min(?,session_expires) END,csrf=?
+			WHERE ticket_digest=? AND session_digest IS NULL AND ticket_expires>?
+			AND (ticket_origin IS NULL OR ticket_origin=?) RETURNING 1`,
+			sessionDigest[:], expiry, expiry, csrf, ticketDigest[:], now.UnixNano(), origin).Scan(&consumed)
 		if errors.Is(err, sql.ErrNoRows) {
 			return HumanSession{}, ErrUnauthenticated
 		}
