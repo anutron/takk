@@ -92,7 +92,8 @@ func transact[T any](ctx context.Context, db *sql.DB, fn func(*sql.Tx) (T, error
 
 type access struct {
 	Principal
-	boardID int64
+	boardID       int64
+	browserBoards string
 }
 
 func (a access) has(grant Grant) bool { return a.Role == Administrator || a.Grants&grant == grant }
@@ -101,6 +102,10 @@ func (s *Service) withAccess(ctx context.Context, tx *sql.Tx, cred Credential, g
 	var a access
 	if len(cred.secret) != 43 {
 		return a, ErrUnauthenticated
+	}
+	if cred.browser {
+		session, err := readHumanSession(ctx, tx, cred, grant)
+		return session.access, err
 	}
 	digest := sha256.Sum256([]byte(cred.secret))
 	err := tx.QueryRowContext(ctx, `SELECT p.id,p.role,p.project,p.session,p.grants,COALESCE(t.board_id,0)
@@ -206,6 +211,14 @@ func issueToken(ctx context.Context, tx *sql.Tx, id string, expires time.Time, b
 // IssueScopedToken allows an administrator to issue a short-lived credential
 // for an existing board member, such as a human review session.
 func (s *Service) IssueScopedToken(ctx context.Context, cred Credential, principalID string, boardID int64, expires time.Time) (IssuedToken, error) {
+	return s.issueScopedToken(ctx, cred, principalID, boardID, expires, "")
+}
+
+func (s *Service) IssueAgentSession(ctx context.Context, cred Credential, principalID string, boardID int64, expires time.Time) (IssuedToken, error) {
+	return s.issueScopedToken(ctx, cred, principalID, boardID, expires, Agent)
+}
+
+func (s *Service) issueScopedToken(ctx context.Context, cred Credential, principalID string, boardID int64, expires time.Time, role Role) (IssuedToken, error) {
 	return authorized(ctx, s, cred, 0, func(tx *sql.Tx, a access) (IssuedToken, error) {
 		if a.Role != Administrator || a.boardID != 0 {
 			return IssuedToken{}, ErrForbidden
@@ -219,6 +232,9 @@ func (s *Service) IssueScopedToken(ctx context.Context, cred Credential, princip
 		}
 		if err != nil {
 			return IssuedToken{}, err
+		}
+		if role != "" && p.Role != role {
+			return IssuedToken{}, ErrForbidden
 		}
 		if _, err := s.boardFor(ctx, tx, access{Principal: p}, boardID); err != nil {
 			return IssuedToken{}, err

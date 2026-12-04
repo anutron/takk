@@ -1,0 +1,297 @@
+package api
+
+import (
+	"encoding/json"
+	"math"
+	"net/http"
+	"time"
+
+	"github.com/anutron/takk/internal/board"
+)
+
+func (s server) listBoards(r request) {
+	q := r.query()
+	after := q.number("after_id", 0, 0, math.MaxInt64)
+	limit := int(q.number("limit", 50, 1, 100))
+	if !q.valid(r.ResponseWriter) {
+		return
+	}
+	boards, err := s.service.ListBoards(r.Context(), r.cred, after, limit)
+	var next int64
+	if len(boards) == limit {
+		next = boards[len(boards)-1].ID
+	}
+	reply(r.ResponseWriter, http.StatusOK, struct {
+		Boards []board.Board `json:"boards"`
+		NextID int64         `json:"next_id,omitempty"`
+	}{boards, next}, err)
+}
+
+func (s server) createBoard(r request) {
+	var input struct {
+		Name   string `json:"name"`
+		Select bool   `json:"select_for_session"`
+	}
+	if !r.read(&input) {
+		return
+	}
+	b, err := s.service.CreateBoard(r.Context(), r.cred, input.Name, input.Select)
+	reply(r.ResponseWriter, http.StatusCreated, b, err)
+}
+
+func (s server) resolveBoard(r request) {
+	var input struct {
+		BoardID int64 `json:"board_id"`
+	}
+	if !r.read(&input) {
+		return
+	}
+	if input.BoardID < 0 {
+		fail(r.ResponseWriter, board.ErrInvalid)
+		return
+	}
+	b, err := s.service.ResolveBoard(r.Context(), r.cred, input.BoardID)
+	reply(r.ResponseWriter, http.StatusOK, b, err)
+}
+
+func (s server) selectBoard(r request) {
+	var input struct {
+		BoardID *int64 `json:"board_id"`
+	}
+	if !r.read(&input) {
+		return
+	}
+	if input.BoardID == nil || *input.BoardID < 0 {
+		fail(r.ResponseWriter, board.ErrInvalid)
+		return
+	}
+	reply(r.ResponseWriter, http.StatusNoContent, nil, s.service.SelectBoard(r.Context(), r.cred, *input.BoardID))
+}
+
+func (s server) getBoard(r request) {
+	b, err := s.service.GetBoard(r.Context(), r.cred, r.id)
+	reply(r.ResponseWriter, http.StatusOK, b, err)
+}
+
+type settings struct {
+	Kinds []string `json:"kinds"`
+}
+
+func enabledSettings(kinds []board.Kind) settings {
+	out := settings{Kinds: make([]string, 0, len(kinds))}
+	for _, kind := range kinds {
+		out.Kinds = append(out.Kinds, kind.Key)
+	}
+	return out
+}
+
+func (s server) boardSettings(r request) {
+	kinds, err := s.service.Kinds(r.Context(), r.cred, r.id)
+	reply(r.ResponseWriter, http.StatusOK, enabledSettings(kinds), err)
+}
+
+func (s server) setBoardKinds(r request) {
+	var input settings
+	if !r.read(&input) {
+		return
+	}
+	kinds, err := s.service.SetBoardKinds(r.Context(), r.cred, r.id, input.Kinds)
+	reply(r.ResponseWriter, http.StatusOK, enabledSettings(kinds), err)
+}
+
+func (s server) setMembership(r request) {
+	var input struct {
+		Allowed *bool `json:"allowed"`
+	}
+	if !r.read(&input) {
+		return
+	}
+	if input.Allowed == nil {
+		fail(r.ResponseWriter, board.ErrInvalid)
+		return
+	}
+	reply(r.ResponseWriter, http.StatusNoContent, nil, s.service.SetMembership(r.Context(), r.cred, r.id, r.PathValue("principal"), *input.Allowed))
+}
+
+type kindList struct {
+	Kinds []board.Kind `json:"kinds"`
+}
+
+func (s server) kinds(r request) {
+	kinds, err := s.service.Kinds(r.Context(), r.cred, r.id)
+	reply(r.ResponseWriter, http.StatusOK, kindList{kinds}, err)
+}
+
+func (s server) publishKind(r request) {
+	var input board.Kind
+	if !r.read(&input) {
+		return
+	}
+	kind, err := s.service.PublishKind(r.Context(), r.cred, input)
+	reply(r.ResponseWriter, http.StatusCreated, kind, err)
+}
+
+func (s server) listItems(r request) {
+	q := r.query()
+	filter := board.ListFilter{
+		Kind: q.get("kind"), State: q.get("state"), IncludeClosed: q.flag("include_closed"),
+		IncludeDeferred: q.flag("include_deferred"), IncludeDefinitions: q.flag("include_definitions"),
+		AfterID: q.number("after_id", 0, 0, math.MaxInt64), Limit: int(q.number("limit", 50, 1, 100)),
+	}
+	if !q.valid(r.ResponseWriter) {
+		return
+	}
+	view, err := s.service.List(r.Context(), r.cred, r.id, filter)
+	reply(r.ResponseWriter, http.StatusOK, view, err)
+}
+
+func (s server) postItem(r request) {
+	var input board.PostInput
+	if !r.read(&input) {
+		return
+	}
+	item, err := s.service.Post(r.Context(), r.cred, r.id, input)
+	reply(r.ResponseWriter, http.StatusCreated, item, err)
+}
+
+func (s server) getItem(r request) {
+	item, err := s.service.GetItem(r.Context(), r.cred, r.id)
+	reply(r.ResponseWriter, http.StatusOK, item, err)
+}
+
+func (s server) itemKind(r request) {
+	kind, err := s.service.ItemKind(r.Context(), r.cred, r.id)
+	reply(r.ResponseWriter, http.StatusOK, kind, err)
+}
+
+func (s server) updateItem(r request) {
+	var input struct {
+		Expected int64 `json:"expected_revision"`
+		board.UpdateInput
+	}
+	if !r.read(&input) {
+		return
+	}
+	item, err := s.service.Update(r.Context(), r.cred, r.id, input.Expected, input.UpdateInput)
+	reply(r.ResponseWriter, http.StatusOK, item, err)
+}
+
+func (s server) migrateItem(r request) {
+	var input struct {
+		Expected int64                      `json:"expected_revision"`
+		Version  int                        `json:"kind_version"`
+		Fields   map[string]json.RawMessage `json:"fields"`
+	}
+	if !r.read(&input) {
+		return
+	}
+	item, err := s.service.MigrateItem(r.Context(), r.cred, r.id, input.Expected, input.Version, input.Fields)
+	reply(r.ResponseWriter, http.StatusOK, item, err)
+}
+
+func (s server) setAttention(r request) {
+	var input struct {
+		Expected int64 `json:"expected_revision"`
+		Read     *bool `json:"read"`
+		Deferred *bool `json:"deferred"`
+	}
+	if !r.read(&input) {
+		return
+	}
+	switch {
+	case input.Read != nil && input.Deferred == nil:
+		item, err := s.service.SetRead(r.Context(), r.cred, r.id, input.Expected, *input.Read)
+		reply(r.ResponseWriter, http.StatusOK, item, err)
+	case input.Deferred != nil && input.Read == nil:
+		item, err := s.service.Defer(r.Context(), r.cred, r.id, input.Expected, *input.Deferred)
+		reply(r.ResponseWriter, http.StatusOK, item, err)
+	default:
+		fail(r.ResponseWriter, board.ErrInvalid)
+	}
+}
+
+func (s server) respond(r request) {
+	var input struct {
+		Actions []board.Response `json:"actions"`
+	}
+	if !r.read(&input) {
+		return
+	}
+	results, err := s.service.Respond(r.Context(), r.cred, r.id, input.Actions)
+	reply(r.ResponseWriter, http.StatusOK, struct {
+		Results []board.ResponseResult `json:"results"`
+	}{results}, err)
+}
+
+func (s server) receipt(r request) {
+	q := r.query()
+	author := q.get("author")
+	if !q.valid(r.ResponseWriter) {
+		return
+	}
+	receipt, err := s.service.GetReceipt(r.Context(), r.cred, r.id, author, r.PathValue("action"))
+	reply(r.ResponseWriter, http.StatusOK, receipt, err)
+}
+
+func (s server) events(r request) {
+	q := r.query()
+	id := q.number("board_id", 0, 1, math.MaxInt64)
+	cursor := q.get("cursor")
+	limit := int(q.number("limit", 50, 1, 100))
+	wait := time.Duration(q.number("wait_ms", 0, 0, 30_000)) * time.Millisecond
+	q.invalid = q.invalid || id == 0
+	if !q.valid(r.ResponseWriter) {
+		return
+	}
+	page, err := s.service.WaitEvents(r.Context(), r.cred, id, cursor, limit, wait)
+	reply(r.ResponseWriter, http.StatusOK, page, err)
+}
+
+func (s server) inbox(r request) {
+	q := r.query()
+	id := q.number("board_id", 0, 1, math.MaxInt64)
+	limit := int(q.number("limit", 50, 1, 100))
+	q.invalid = q.invalid || id == 0
+	if !q.valid(r.ResponseWriter) {
+		return
+	}
+	notices, err := s.service.Inbox(r.Context(), r.cred, id, limit)
+	reply(r.ResponseWriter, http.StatusOK, struct {
+		Notices []board.Notice `json:"notices"`
+	}{notices}, err)
+}
+
+func (s server) ackInbox(r request) {
+	var input struct {
+		BoardID   int64   `json:"board_id"`
+		NoticeIDs []int64 `json:"notice_ids"`
+	}
+	if !r.read(&input) {
+		return
+	}
+	n, err := s.service.Acknowledge(r.Context(), r.cred, input.BoardID, input.NoticeIDs)
+	reply(r.ResponseWriter, http.StatusOK, struct {
+		Acknowledged int `json:"acknowledged"`
+	}{n}, err)
+}
+
+func (s server) agentSession(r request) {
+	var input struct {
+		BoardID     int64  `json:"board_id"`
+		PrincipalID string `json:"principal_id"`
+		TTLSeconds  int    `json:"ttl_seconds"`
+	}
+	if !r.read(&input) {
+		return
+	}
+	if input.TTLSeconds < 1 || input.TTLSeconds > 86400 {
+		fail(r.ResponseWriter, board.ErrInvalid)
+		return
+	}
+	issued, err := s.service.IssueAgentSession(r.Context(), r.cred, input.PrincipalID, input.BoardID, time.Now().Add(time.Duration(input.TTLSeconds)*time.Second))
+	reply(r.ResponseWriter, http.StatusCreated, struct {
+		Token     string    `json:"token"`
+		TokenID   string    `json:"token_id"`
+		ExpiresAt time.Time `json:"expires_at"`
+	}{issued.Secret, issued.ID, issued.ExpiresAt}, err)
+}

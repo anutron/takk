@@ -436,7 +436,32 @@ func (s *Service) List(ctx context.Context, cred Credential, boardID int64, filt
 			}
 			out.Items = append(out.Items, i)
 		}
-		return out, rows.Err()
+		if err := rows.Close(); err != nil {
+			return Snapshot{}, err
+		}
+		if err := rows.Err(); err != nil {
+			return Snapshot{}, err
+		}
+		if filter.IncludeDefinitions {
+			type kindVersion struct {
+				key     string
+				version int
+			}
+			seen := make(map[kindVersion]bool)
+			for _, item := range out.Items {
+				key := kindVersion{item.Kind, item.KindVersion}
+				if seen[key] {
+					continue
+				}
+				kind, err := s.loadKind(ctx, tx, key.key, key.version)
+				if err != nil {
+					return Snapshot{}, err
+				}
+				out.Definitions = append(out.Definitions, kind)
+				seen[key] = true
+			}
+		}
+		return out, nil
 	})
 }
 
