@@ -38,7 +38,7 @@ func TestQuickstart(t *testing.T) {
 		check(t, err)
 		check(t, os.Symlink(target, filepath.Join(checkout, name)))
 	}
-	for _, name := range []string{"cmd", "internal"} {
+	for _, name := range []string{"cmd", "internal", "docs", "plugin"} {
 		check(t, os.CopyFS(filepath.Join(checkout, name), os.DirFS(filepath.Join(source, name))))
 	}
 	home, data, fakeBin := filepath.Join(root, "home"), filepath.Join(root, "data"), filepath.Join(root, "bin")
@@ -127,6 +127,10 @@ esac
 	recovery := "'" + canonicalBinary + "' quickstart --no-demo --no-browser"
 	if !strings.Contains(first, recovery) {
 		t.Error("quickstart did not give a recovery command that works without the CLI on PATH")
+	}
+	localGuide := filepath.Join(filepath.Dir(filepath.Dir(canonicalBinary)), "docs", "codex.md")
+	if !strings.Contains(first, "Codex setup: "+localGuide) {
+		t.Error("checkout quickstart did not point to the existing local Codex guide")
 	}
 	link, ticket := openLink(first)
 	t.Logf("Quickstart transcript\n%s", strings.ReplaceAll(first, ticket, "[one-use ticket redacted]"))
@@ -255,6 +259,17 @@ esac
 	f.env = append(f.env, brand.EnvPrefix()+"DATA_DIR="+data)
 	_, localTicket := openLink("Review link: " + run(f.binary, "decide", projectLink.Query().Get("board")))
 	f.rest(t, browser, "POST", "/api/v1/human-sessions", "", "", 201, args{"ticket": localTicket})
+	standaloneDir := filepath.Join(root, "installed", "bin")
+	check(t, os.MkdirAll(standaloneDir, 0700))
+	standalone := filepath.Join(standaloneDir, brand.Name)
+	binary, err := os.ReadFile(f.binary)
+	check(t, err)
+	check(t, os.WriteFile(standalone, binary, 0700))
+	installedOutput := run(standalone, "quickstart", "--no-demo", "--no-browser", dataFlag)
+	if strings.Contains(installedOutput, "--plugin-dir") || !strings.Contains(installedOutput, "claude "+install) ||
+		!strings.Contains(installedOutput, "Codex setup: https://github.com/argus-foundry/takk/blob/main/docs/codex.md") {
+		t.Fatal("standalone quickstart did not print usable client setup guidance")
+	}
 	run(f.binary, "stop", dataFlag)
 	if response, err := f.client.Get(f.origin + "/healthz"); err == nil {
 		response.Body.Close()

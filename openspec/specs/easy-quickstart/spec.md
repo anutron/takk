@@ -79,3 +79,8 @@ Quickstart SHALL complete without a Claude Code plugin installation prompt. It S
 
 - **WHEN** the Claude Code CLI is absent
 - **THEN** quickstart explains that Claude Code is unavailable and completes the board setup.
+
+#### Scenario: Run from a standalone CLI
+
+- **WHEN** the executable has no checkout containing the plugin and Codex guide
+- **THEN** quickstart provides the marketplace command and points to the published Codex guide. It SHALL offer a one-session launch only when the local plugin manifest exists.

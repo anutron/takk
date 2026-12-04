@@ -33,6 +33,8 @@ var localReviewer = board.Principal{
 	ID: "local-quickstart-reviewer", Role: board.Human, Grants: board.GrantRead | board.GrantRespond,
 }
 
+const projectRepository = "argus-foundry/" + brand.Name
+
 func localReviewerToken(cfg config.Config) (string, error) {
 	path := filepath.Join(cfg.DataDir, localCredentialDir, reviewerFile)
 	file, err := openPrivate(path, unix.O_RDONLY)
@@ -139,7 +141,11 @@ func quickstartCommand(ctx context.Context, args []string, in *os.File, out, err
 	fmt.Fprintf(out, "  Start: %s start%s\n", binary, dirFlag)
 	fmt.Fprintf(out, "  Remove demo: %s demo --reset%s\n", binary, dirFlag)
 	fmt.Fprintf(out, "  Logs: %s\n", filepath.Join(cfg.DataDir, serverLogFile))
-	fmt.Fprintf(out, "  Codex setup: %s\n", filepath.Join(checkout, "docs", "codex.md"))
+	codexGuide := filepath.Join(checkout, "docs", "codex.md")
+	if file, err := os.Stat(codexGuide); err != nil || !file.Mode().IsRegular() {
+		codexGuide = "https://github.com/" + projectRepository + "/blob/main/docs/codex.md"
+	}
+	fmt.Fprintf(out, "  Codex setup: %s\n", codexGuide)
 
 	link, err := setup.reviewLink(ctx)
 	if err != nil {
@@ -367,14 +373,16 @@ func offerClaude(ctx context.Context, cfg config.Config, checkout, binDir string
 		fmt.Fprintln(out, "Claude Code CLI unavailable.")
 		return false
 	}
-	prefix := brand.EnvPrefix()
-	launch := fmt.Sprintf("PATH=%s:\"$PATH\" %sDATA_DIR=%s %sPORT=%d claude",
-		shellQuote(binDir), prefix, shellQuote(cfg.DataDir), prefix, cfg.Port)
-	fmt.Fprintf(out, "Try the Claude Code plugin for one session:\n  %s --plugin-dir %s\n",
-		launch, shellQuote(filepath.Join(checkout, "plugin")))
+	pluginDir := filepath.Join(checkout, "plugin")
+	if manifest, err := os.Stat(filepath.Join(pluginDir, ".claude-plugin", "plugin.json")); err == nil && manifest.Mode().IsRegular() {
+		prefix := brand.EnvPrefix()
+		launch := fmt.Sprintf("PATH=%s:\"$PATH\" %sDATA_DIR=%s %sPORT=%d claude",
+			shellQuote(binDir), prefix, shellQuote(cfg.DataDir), prefix, cfg.Port)
+		fmt.Fprintf(out, "Try the Claude Code plugin for one session:\n  %s --plugin-dir %s\n", launch, shellQuote(pluginDir))
+	}
 	pluginID := brand.Name + "@" + brand.Name
 	uninstall := "claude plugin uninstall " + pluginID + " --scope user"
-	install := []string{"plugin", "install", brand.Name, "--marketplace", "argus-foundry/" + brand.Name, "--scope", "user"}
+	install := []string{"plugin", "install", brand.Name, "--marketplace", projectRepository, "--scope", "user"}
 	fmt.Fprintf(out, "Optional persistent Claude Code plugin (user scope):\n  claude %s\n", strings.Join(install, " "))
 	fmt.Fprintf(out, "Uninstall: %s\n", uninstall)
 	if !requested {
