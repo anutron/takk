@@ -7,13 +7,12 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/argus-foundry/takk/embed"
 	"github.com/argus-foundry/takk/internal/board"
 	"github.com/argus-foundry/takk/internal/brand"
 	"github.com/argus-foundry/takk/internal/config"
-	"github.com/argus-foundry/takk/internal/store"
+	"github.com/argus-foundry/takk/internal/server"
 )
-
-const version = "dev"
 
 func main() {
 	args := os.Args[1:]
@@ -28,7 +27,7 @@ func main() {
 			printHelp()
 			return
 		case "version", "--version":
-			fmt.Printf("%s %s\n", brand.Name, version)
+			fmt.Printf("%s %s\n", brand.Name, embed.Version)
 			return
 		}
 	}
@@ -74,15 +73,14 @@ func run(args []string) error {
 	switch args[0] {
 	case "decide":
 		return decideCommand(ctx, cfg, args[1:], os.Stdout, os.Stderr)
+	case "serve":
+		return runServerWithSetup(ctx, cfg, localSetupEnvironment())
 	}
 	service, closeDB, err := openBoardService(ctx, cfg)
 	if err != nil {
 		return err
 	}
 	defer closeDB()
-	if args[0] == "serve" {
-		return runServer(ctx, cfg, service)
-	}
 	if args[0] == "init" {
 		cwd, err := os.Getwd()
 		if err != nil {
@@ -94,19 +92,7 @@ func run(args []string) error {
 }
 
 func openBoardService(ctx context.Context, cfg config.Config) (*board.Service, func() error, error) {
-	if err := os.MkdirAll(cfg.DataDir, 0700); err != nil {
-		return nil, nil, err
-	}
-	db, err := store.Open(ctx, cfg.DatabasePath())
-	if err != nil {
-		return nil, nil, err
-	}
-	service, err := board.New(db, cfg.Settings())
-	if err != nil {
-		db.Close()
-		return nil, nil, err
-	}
-	return service, db.Close, nil
+	return server.OpenBoardService(ctx, cfg.DataDir, cfg.Settings())
 }
 
 func printHelp() {

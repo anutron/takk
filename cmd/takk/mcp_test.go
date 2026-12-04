@@ -18,6 +18,7 @@ import (
 	"github.com/argus-foundry/takk/internal/board"
 	"github.com/argus-foundry/takk/internal/brand"
 	"github.com/argus-foundry/takk/internal/config"
+	boardserver "github.com/argus-foundry/takk/internal/server"
 	"github.com/argus-foundry/takk/internal/store"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -35,11 +36,7 @@ func TestMCPCommand(t *testing.T) {
 		t.Fatal(err)
 	}
 	mux := http.NewServeMux()
-	for _, mount := range mounts {
-		if err := mount(mux, service); err != nil {
-			t.Fatal(err)
-		}
-	}
+	boardserver.Mount(mux, service, true)
 	server := httptest.NewServer(mux)
 	defer server.Close()
 
@@ -164,11 +161,7 @@ func TestMCPCommandFromUninitializedProject(t *testing.T) {
 		w.Header().Set(instanceHeader, record.instance())
 		w.WriteHeader(http.StatusNoContent)
 	})
-	for _, mount := range mounts {
-		if err := mount(mux, service); err != nil {
-			t.Fatal(err)
-		}
-	}
+	boardserver.Mount(mux, service, true)
 	server.Start()
 	result, err = session.CallTool(ctx, post)
 	if err != nil || result.IsError {

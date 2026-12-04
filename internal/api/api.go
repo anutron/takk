@@ -28,8 +28,15 @@ type request struct {
 }
 
 func Mount(mux *http.ServeMux, service *board.Service) {
+	MountWithRootRedirect(mux, service, true)
+}
+
+func MountWithRootRedirect(mux *http.ServeMux, service *board.Service, redirectRoot bool) {
 	s := server{service}
 	mountDecide(mux)
+	if redirectRoot {
+		mux.HandleFunc("GET /{$}", redirectToDecide)
+	}
 	route := func(pattern string, id string, browser bool, h func(request)) {
 		method, path, _ := strings.Cut(pattern, " ")
 		mux.HandleFunc(method+" "+prefix+path, s.endpoint(id, browser, h))

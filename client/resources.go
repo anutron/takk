@@ -1,0 +1,158 @@
+package client
+
+import (
+	"context"
+	"net/http"
+	"net/url"
+	"strconv"
+)
+
+func (c *Client) ListBoards(ctx context.Context, filter BoardListQuery) (BoardList, error) {
+	q := make(url.Values)
+	setNumber(q, "after_id", filter.AfterID)
+	setNumber(q, "limit", int64(filter.Limit))
+	return call[BoardList](ctx, c, http.MethodGet, "/boards", q, nil)
+}
+
+func (c *Client) CreateBoard(ctx context.Context, input CreateBoardRequest) (Board, error) {
+	return call[Board](ctx, c, http.MethodPost, "/boards", nil, input)
+}
+
+func (c *Client) ResolveBoard(ctx context.Context, id int64) (Board, error) {
+	return call[Board](ctx, c, http.MethodPost, "/boards/resolve", nil, BoardSelection{id})
+}
+
+func (c *Client) SelectBoard(ctx context.Context, id int64) error {
+	_, err := call[struct{}](ctx, c, http.MethodPut, "/boards/selection", nil, BoardSelection{id})
+	return err
+}
+
+func (c *Client) GetBoard(ctx context.Context, id int64) (Board, error) {
+	return call[Board](ctx, c, http.MethodGet, boardPath(id), nil, nil)
+}
+
+func (c *Client) GetBoardSettings(ctx context.Context, id int64) (BoardSettings, error) {
+	return call[BoardSettings](ctx, c, http.MethodGet, boardPath(id)+"/settings", nil, nil)
+}
+
+func (c *Client) SetBoardSettings(ctx context.Context, id int64, input BoardSettings) (BoardSettings, error) {
+	return call[BoardSettings](ctx, c, http.MethodPatch, boardPath(id)+"/settings", nil, input)
+}
+
+func (c *Client) SetMembership(ctx context.Context, id int64, principal string, allowed bool) error {
+	_, err := call[struct{}](ctx, c, http.MethodPut, boardPath(id)+"/members/"+pathSegment(principal), nil, Membership{allowed})
+	return err
+}
+
+func (c *Client) ListKinds(ctx context.Context, id int64) (KindList, error) {
+	return call[KindList](ctx, c, http.MethodGet, boardPath(id)+"/kinds", nil, nil)
+}
+
+func (c *Client) PublishKind(ctx context.Context, input Kind) (Kind, error) {
+	return call[Kind](ctx, c, http.MethodPost, "/kinds", nil, input)
+}
+
+func (c *Client) ListItems(ctx context.Context, id int64, filter ListFilter) (Snapshot, error) {
+	q := make(url.Values)
+	setString(q, "kind", filter.Kind)
+	setString(q, "state", filter.State)
+	setNumber(q, "after_id", filter.AfterID)
+	setNumber(q, "limit", int64(filter.Limit))
+	q.Set("include_closed", strconv.FormatBool(filter.IncludeClosed))
+	q.Set("include_deferred", strconv.FormatBool(filter.IncludeDeferred))
+	q.Set("include_definitions", strconv.FormatBool(filter.IncludeDefinitions))
+	return call[Snapshot](ctx, c, http.MethodGet, boardPath(id)+"/items", q, nil)
+}
+
+func (c *Client) PostItem(ctx context.Context, id int64, input PostInput) (Item, error) {
+	return call[Item](ctx, c, http.MethodPost, boardPath(id)+"/items", nil, input)
+}
+
+func (c *Client) GetItem(ctx context.Context, id int64) (Item, error) {
+	return call[Item](ctx, c, http.MethodGet, itemPath(id), nil, nil)
+}
+
+func (c *Client) UpdateItem(ctx context.Context, id int64, input UpdateItemRequest) (Item, error) {
+	return call[Item](ctx, c, http.MethodPatch, itemPath(id), nil, input)
+}
+
+func (c *Client) SetAttention(ctx context.Context, id int64, input AttentionRequest) (Item, error) {
+	return call[Item](ctx, c, http.MethodPatch, itemPath(id)+"/attention", nil, input)
+}
+
+func (c *Client) GetItemKind(ctx context.Context, id int64) (Kind, error) {
+	return call[Kind](ctx, c, http.MethodGet, itemPath(id)+"/kind", nil, nil)
+}
+
+func (c *Client) MigrateItem(ctx context.Context, id int64, input MigrateItemRequest) (Item, error) {
+	return call[Item](ctx, c, http.MethodPost, itemPath(id)+"/migration", nil, input)
+}
+
+func (c *Client) Respond(ctx context.Context, id int64, actions []Response) (ResponsesResult, error) {
+	return call[ResponsesResult](ctx, c, http.MethodPost, boardPath(id)+"/responses", nil, ResponsesRequest{actions})
+}
+
+func (c *Client) GetReceipt(ctx context.Context, id int64, actionID, author string) (Receipt, error) {
+	q := make(url.Values)
+	setString(q, "author", author)
+	return call[Receipt](ctx, c, http.MethodGet, boardPath(id)+"/receipts/"+pathSegment(actionID), q, nil)
+}
+
+// Events optionally long-polls for newer events until Wait or ctx expires.
+func (c *Client) Events(ctx context.Context, filter EventsQuery) (EventPage, error) {
+	q := make(url.Values)
+	setNumber(q, "board_id", filter.BoardID)
+	setNumber(q, "limit", int64(filter.Limit))
+	setNumber(q, "wait_ms", filter.Wait.Milliseconds())
+	setString(q, "cursor", filter.Cursor)
+	return call[EventPage](ctx, c, http.MethodGet, "/events", q, nil)
+}
+
+func (c *Client) Inbox(ctx context.Context, filter InboxQuery) (InboxResult, error) {
+	q := make(url.Values)
+	setNumber(q, "board_id", filter.BoardID)
+	setNumber(q, "limit", int64(filter.Limit))
+	return call[InboxResult](ctx, c, http.MethodGet, "/inbox", q, nil)
+}
+
+func (c *Client) AcknowledgeInbox(ctx context.Context, input AckInboxRequest) (AckInboxResult, error) {
+	return call[AckInboxResult](ctx, c, http.MethodPost, "/inbox/ack", nil, input)
+}
+
+func (c *Client) SetWakeClaim(ctx context.Context, input WakeClaimRequest) (WakeClaimResult, error) {
+	return call[WakeClaimResult](ctx, c, http.MethodPost, "/inbox/wake-claim", nil, input)
+}
+
+func (c *Client) CreateAgentSession(ctx context.Context, input AgentSessionRequest) (AgentSession, error) {
+	return call[AgentSession](ctx, c, http.MethodPost, "/agent-sessions", nil, input)
+}
+
+func (c *Client) CreateHumanTicket(ctx context.Context, input HumanTicketRequest) (HumanTicket, error) {
+	return call[HumanTicket](ctx, c, http.MethodPost, "/human-tickets", nil, input)
+}
+
+// ExchangeHumanTicket obtains a human session and stores its cookie in the
+// cookie jar of the HTTP client passed to New.
+func (c *Client) ExchangeHumanTicket(ctx context.Context, ticket string) (HumanSession, error) {
+	return call[HumanSession](ctx, c, http.MethodPost, "/human-sessions", nil, HumanTicket{ticket})
+}
+
+func (c *Client) CurrentHumanSession(ctx context.Context) (HumanSession, error) {
+	return call[HumanSession](ctx, c, http.MethodGet, "/human-sessions/current", nil, nil)
+}
+
+// CreateDomainHandoff transfers a local human session to the verified domain
+// on standalone servers that enable this route.
+func (c *Client) CreateDomainHandoff(ctx context.Context) (DomainHandoff, error) {
+	return call[DomainHandoff](ctx, c, http.MethodPost, "/human-sessions/domain-handoff", nil, nil)
+}
+
+// GetServerSettings reads standalone server settings using the owner's human session.
+func (c *Client) GetServerSettings(ctx context.Context) (SettingsView, error) {
+	return call[SettingsView](ctx, c, http.MethodGet, "/settings", nil, nil)
+}
+
+// UpdateServerSettings patches standalone server settings using the owner's human session.
+func (c *Client) UpdateServerSettings(ctx context.Context, changes SettingsChanges) (SettingsView, error) {
+	return call[SettingsView](ctx, c, http.MethodPatch, "/settings", nil, changes)
+}

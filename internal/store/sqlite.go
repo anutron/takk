@@ -184,4 +184,6 @@ ALTER TABLE onboarding ADD COLUMN domain_todos TEXT;
 UPDATE boards SET kinds='["decision","action","fyi","todo"]' WHERE mode='onboarding';
 `, `
 ALTER TABLE human_sessions ADD COLUMN ticket_origin TEXT;
+`, `
+ALTER TABLE principals ADD COLUMN display_name TEXT NOT NULL DEFAULT '';
 `}
