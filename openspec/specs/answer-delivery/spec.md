@@ -1,0 +1,87 @@
+# answer-delivery Specification
+
+## Purpose
+
+Define durable feedback notices, agent inbox acknowledgment, wake claims and cursor-based recovery.
+
+## Requirements
+
+### Requirement: Atomic and bounded notices
+
+The service SHALL persist eligible response changes, receipts, events and inbox entries in one transaction. It SHALL produce at most one summary per accepted board batch, distinguish open comments from resolved answers, omit silent actions as feedback and scope content to that board. Summaries SHALL be bounded and include durable pointers for full feedback that does not fit.
+
+#### Scenario: A mixed batch commits before a crash
+
+- **WHEN** Two comments and a silent dismissal commit, then the service exits before live delivery
+- **THEN** One pending summary survives with the comments only, and the dismissal is reflected in board state
+
+#### Scenario: Full feedback exceeds the summary budget
+
+- **WHEN** Several accepted answers contain long notes and annotations
+- **THEN** The bounded summary links to full feedback recoverable from authorized receipts
+
+### Requirement: Scoped replay and acknowledgment
+
+The service SHALL offer bounded event polling and at-least-once replay using opaque ordered cursors and stable event IDs. A retention gap SHALL explicitly request a resnapshot. Recipient inbox notices SHALL survive restarts and feed retention until explicitly acknowledged. Acknowledgment SHALL affect only the authorized consumer or explicitly handled entries.
+
+`board_answers` SHALL return board events and their cursor, continuation and resnapshot flags together with the caller's pending notices. The cursor SHALL advance only event replay. `board_acknowledge` SHALL clear explicitly handled notice IDs, and `board_receipt` SHALL recover full authorized feedback by its receipt reference. A poll SHALL return immediately by default. An optional integer wait from zero to 30 seconds SHALL return when events, pending notices or a retention gap are available, or when the deadline expires. Requests outside the supported wait range SHALL be rejected.
+
+#### Scenario: An offline agent resumes after retention expires
+
+- **WHEN** Its event cursor predates retained events and it has an unacknowledged answer
+- **THEN** The event feed requires a resnapshot and its answer remains in the inbox
+
+#### Scenario: Only one notice was handled
+
+- **WHEN** An agent acknowledges one of two pending notices
+- **THEN** That notice is cleared for the agent and the other remains pending
+
+#### Scenario: An agent waits at the event head
+
+- **WHEN** It polls with the current cursor and a positive wait and a human response arrives
+- **THEN** The poll returns the new feedback and leaves it pending until acknowledged
+
+#### Scenario: An idle poll expires
+
+- **WHEN** No new event or pending notice becomes available during the requested wait
+- **THEN** The poll returns empty lists and the current cursor
+
+### Requirement: Claude Code idle wake
+
+The Claude Code plugin SHALL bundle MCP configuration, board skills and a mod with a counts band, inline pane and `/board` commands. The mod SHALL use bounded single-flight polling and backoff. It SHALL coalesce wakes, fence stale callbacks after restart or reload, and submit a fixed fetch hint only at an idle, empty composer with no modal or queued human input. Wake attempts MUST NOT acknowledge feedback or include human-authored prompt text.
+
+The service SHALL persist wake claims scoped to the notice recipient and board. A claim SHALL survive restarts and remain separate from acknowledgment. A mod that knows its hint did not enter the session SHALL be able to release its own claim. An uncertain attempt SHALL leave its claim in place and its notice pending for the next pull.
+
+#### Scenario: The human is typing when an answer arrives
+
+- **WHEN** A poll returns a pending answer while the composer contains input
+- **THEN** The mod preserves the input and waits until the composer can safely receive a fixed hint
+
+#### Scenario: One answer is polled repeatedly
+
+- **WHEN** A pending notice stays unacknowledged across several polls
+- **THEN** The mod wakes the session at most once for that notice ID and leaves acknowledgment to the agent
+
+#### Scenario: A reload races a poll
+
+- **WHEN** An old poll returns after a new mod instance starts
+- **THEN** The stale callback cannot submit a hint and the answer remains recoverable
+
+#### Scenario: The host reports that it is waiting for the human
+
+- **WHEN** The composer is empty but the host reports a dialog or other required input
+- **THEN** The mod keeps feedback pending and does not submit a hint
+
+#### Scenario: Two mod instances race to wake the same recipient
+
+- **WHEN** Both instances poll the same pending notice and claim it before submitting a hint
+- **THEN** At most one instance can claim the notice and the original notice remains pending until the recipient acknowledges it
+
+### Requirement: Host-neutral pull
+
+The board skill SHALL teach on-demand and turn-end checking and acknowledgment through MCP. Supported hooks SHALL request the same check. Standalone Codex and other pull clients SHALL retain their ordinary launch flow and recover durable answers on their next pull.
+
+#### Scenario: An idle standalone Codex session gets an answer
+
+- **WHEN** The session is inactive when the human responds
+- **THEN** The next MCP pull returns the answer with its stable notice ID
