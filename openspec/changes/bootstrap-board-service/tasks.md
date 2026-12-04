@@ -11,7 +11,7 @@ Keep this OpenSpec change active across the build PRs. Archive it in the final i
 - [ ] 2.1 Define versioned JSON and MCP contracts and conformance fixtures from the standalone scenarios.
 - [x] 2.2 Test and implement persistent ownership modes, explicit boards, scoped credentials and versioned kind definitions. Exercise cross-board denial and seven enabled kinds.
 - [x] 2.3 Test and implement item revisions, response batches and receipts, transactional notices, inbox acknowledgment and cursor replay. Exercise stale updates, uncertain retries, restart and retention gaps.
-- [ ] 2.4 Test and implement MCP board operations, kind discovery and inbox pull against the shared service.
+- [x] 2.4 Test and implement MCP board operations, kind discovery and inbox pull against the shared service.
 - [ ] 2.5 Test and implement the hosted Decide page with scoped tickets, kind-driven fields, annotations and recoverable submission. Exercise browser authorization, safe rendering, failures and custom kinds.
 - [ ] 2.6 Verify local and hosted single-user launch, persistent SQLite, REST, MCP and Decide from one binary. Document the operator setup and health checks.
 
