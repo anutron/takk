@@ -124,6 +124,7 @@ func quickstartCommand(ctx context.Context, args []string, in *os.File, out, err
 	} else {
 		fmt.Fprintf(out, "Review link: %s\n", link)
 		fmt.Fprintln(out, "Open the one-use link within 90 seconds.")
+		fmt.Fprintln(out, reviewLinkHelp(cfg.DataDir))
 	}
 	binDir := filepath.Dir(executable)
 	checkout := filepath.Dir(binDir)
@@ -150,6 +151,10 @@ func recordCLIPath(cfg config.Config, executable string) error {
 	}
 	defer root.Close()
 	return writePrivateFile(root, cliPathFile, ".cli-path-"+strconv.Itoa(os.Getpid()), executable+"\n")
+}
+
+func reviewLinkHelp(dir string) string {
+	return "For a fresh review link, run from your project\n  " + brand.ReviewCommand + " --data-dir " + shellQuote(dir)
 }
 
 type quickstartSetup struct {

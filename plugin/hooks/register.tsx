@@ -183,6 +183,7 @@ export const register: Register = on => {
       <Box flexDirection="column">
         <Text bold>{pane.view}</Text>
         <Text>Decide at {pane.snapshot.boardUrl}</Text>
+        <Text dimColor>Fresh review link from this project · takk quickstart --no-demo --no-browser</Text>
         {entries.map(item => (
           <Text key={String(item.id)} wrap="truncate-end">#{item.id} {displayText(labels.get(`${item.kind}/${item.kind_version}`) ?? item.kind)} · {displayText(item.subject)}</Text>
         ))}

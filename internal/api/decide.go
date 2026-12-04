@@ -3,6 +3,7 @@ package api
 import (
 	"crypto/subtle"
 	"embed"
+	"html"
 	"net"
 	"net/http"
 	"net/url"
@@ -38,7 +39,12 @@ func mountDecide(mux *http.ServeMux) {
 		}
 		if asset.path == decidePath {
 			mark := strings.ToUpper(brand.Name[:1])
-			data = []byte(strings.NewReplacer("{{brandMark}}", mark, "{{brandName}}", mark+brand.Name[1:]).Replace(string(data)))
+			data = []byte(strings.NewReplacer(
+				"{{brandMark}}", mark, "{{brandName}}", mark+brand.Name[1:],
+				"{{examplePrompt}}", html.EscapeString(board.ExamplePostPrompt),
+				"{{reviewCommand}}", html.EscapeString(brand.ReviewCommand),
+				"{{localHost}}", brand.LocalHost(), "{{domainHost}}", brand.DomainHost,
+			).Replace(string(data)))
 		}
 		mux.HandleFunc("GET "+asset.path, func(w http.ResponseWriter, r *http.Request) {
 			noStore(w)

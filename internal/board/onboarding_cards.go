@@ -4,9 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"fmt"
 	"strings"
 )
+
+const ExamplePostPrompt = "Use the board_post tool to post a sample decision titled “Trying out my board” with two options, a recommendation, and a reason. If decisions are disabled, use board_list to find an enabled kind and post a sample item of that kind."
 
 const (
 	routingQuestion = "Which board should agents post to?"
@@ -72,19 +73,9 @@ func setupCard(step string, p SetupPreferences) PostInput {
 			"yes", "Keep the board available after you log in.",
 			Option{ID: "yes", Label: "Yes, keep it running"}, Option{ID: "no", Label: "No, I’ll start it myself"})
 	case setupTrial:
-		kind := "fyi"
-		if len(p.Kinds) > 0 {
-			kind = p.Kinds[0]
-			for _, key := range p.Kinds {
-				if key == "fyi" {
-					kind = key
-					break
-				}
-			}
-		}
 		return setupAction("Open Claude and ask it to add something to your board.",
 			"Use the project you ran quickstart from. This card closes when an agent posts its first item.",
-			fmt.Sprintf("Use the board tools to post a %s item titled “Trying out my board”.", kind))
+			ExamplePostPrompt)
 	case setupComplete:
 		return PostInput{Kind: "fyi", Subject: "You're set up", Body: "Claude can post to your board. Open Decide whenever you’re ready to respond."}
 	default:

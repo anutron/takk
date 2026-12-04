@@ -4,6 +4,7 @@ package brand
 import "strings"
 
 const Name = "takk"
+const ReviewCommand = Name + " quickstart --no-demo --no-browser"
 
 // The IANA root-zone list of 2026-12-04 did not delegate the board suffix.
 // Recheck the list and update the setup card if changing this hostname.

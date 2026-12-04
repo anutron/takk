@@ -11,6 +11,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -99,11 +100,50 @@ func TestOnboardingInChromium(t *testing.T) {
 		t.Fatalf("onboarding browser checks: %v\n%s", err, out)
 	}
 	t.Setenv(brand.EnvPrefix()+"PORT", strconv.Itoa(desktop.Port))
-	setup, err := prepareQuickstart(t.Context(), filepath.Dir(desktop.Config), "example-project", io.Discard, true)
+	setup, err := prepareQuickstart(t.Context(), filepath.Dir(desktop.Config), "example-project", io.Discard, false)
 	browserCheck(t, err)
 	if !strings.HasPrefix(setup.link, "https://"+brand.DomainHost+"/decide?") {
 		t.Fatal("fresh review link did not adopt the confirmed HTTPS origin")
 	}
+	checkDomainReview(t, desktop.Origin, setup.link)
+}
+
+func checkDomainReview(t *testing.T, listener, link string) {
+	t.Helper()
+	launch, err := url.Parse(link)
+	browserCheck(t, err)
+	fragment, err := url.ParseQuery(launch.Fragment)
+	browserCheck(t, err)
+	call := func(method, path, origin string, body io.Reader, cookie *http.Cookie, want int) *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(t.Context(), method, listener+path, body)
+		browserCheck(t, err)
+		req.Host = launch.Host // puma-dev forwards the original host to the HTTP listener.
+		if origin != "" {
+			req.Header.Set("Origin", origin)
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if cookie != nil {
+			req.AddCookie(cookie)
+		}
+		res, err := localClient.Do(req)
+		browserCheck(t, err)
+		defer res.Body.Close()
+		if res.StatusCode != want {
+			t.Fatalf("%s %s returned %d, want %d", method, path, res.StatusCode, want)
+		}
+		return res
+	}
+	call(http.MethodGet, "/api/v1/boards", "", nil, nil, http.StatusUnauthorized)
+	payload, err := json.Marshal(map[string]string{"ticket": fragment.Get("ticket")})
+	browserCheck(t, err)
+	call(http.MethodPost, "/api/v1/human-sessions", listener, bytes.NewReader(payload), nil, http.StatusForbidden)
+	session := call(http.MethodPost, "/api/v1/human-sessions", launch.Scheme+"://"+launch.Host, bytes.NewReader(payload), nil, http.StatusCreated)
+	cookies := session.Cookies()
+	if len(cookies) != 1 || !cookies[0].Secure || !cookies[0].HttpOnly || cookies[0].Domain != "" {
+		t.Fatal("expected a secure, HTTP-only cookie scoped to the preferred host")
+	}
+	call(http.MethodGet, "/api/v1/boards", "", nil, cookies[0], http.StatusOK)
 }
 
 func launchOnboardingBrowserFixture(t *testing.T, root, home, fakeBin string) onboardingBrowserFixture {

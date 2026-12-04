@@ -10,6 +10,18 @@ async function walk(browser, fixture, phone) {
   });
   page.on('pageerror', error => console.error(error));
   page.setDefaultTimeout(8000);
+  let emptyPrompt;
+  if (!phone) {
+    const empty = await browser.newPage();
+    await empty.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await empty.goto(new URL('/', fixture.launch).href);
+    await empty.getByRole('heading', { name: 'No visible boards' }).waitFor();
+    await empty.getByText('takk quickstart --no-demo --no-browser', { exact: true }).waitFor();
+    await empty.getByRole('button', { name: 'Copy example prompt' }).click();
+    emptyPrompt = await empty.evaluate(() => navigator.clipboard.readText());
+    assert.match(emptyPrompt, /board_post.*sample decision.*options.*recommendation.*reason/);
+    await empty.close();
+  }
   await page.goto(fixture.launch);
   const seen = heading => page.getByRole('heading', { name: heading, exact: true }).waitFor();
   const card = heading => page.getByRole('heading', { name: heading, exact: true }).locator('xpath=ancestor::section[1]');
@@ -109,6 +121,7 @@ async function walk(browser, fixture, phone) {
     await seen('Your board now lives at https://takk.board');
     const domainLink = card('Your board now lives at https://takk.board').getByRole('link', { name: 'https://takk.board' });
     assert.equal(await domainLink.getAttribute('href'), 'https://takk.board');
+    await card('Your board now lives at https://takk.board').getByText('takk quickstart --no-demo --no-browser', { exact: true }).waitFor();
     await card('Your board now lives at https://takk.board').getByRole('button', { name: 'Dismiss', exact: true }).click();
     await page.locator('#submit').click();
     await page.getByRole('tab', { name: /^FYIs, 0 open/ }).waitFor();
@@ -129,6 +142,10 @@ async function walk(browser, fixture, phone) {
   await matchesConfig(/^ *wake = false/m);
   await seen('Open Claude and ask it to add something to your board.');
   await page.getByRole('button', { name: 'Copy example prompt' }).waitFor();
+  if (!phone) {
+    await page.getByRole('button', { name: 'Copy example prompt' }).click();
+    assert.equal(await page.evaluate(() => navigator.clipboard.readText()), emptyPrompt);
+  }
   const posted = await page.request.post(fixture.origin + '/api/v1/boards/resolve', {
     data: {}, headers: { Authorization: `Bearer ${fixture.agent}` },
   });

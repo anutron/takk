@@ -119,6 +119,9 @@ esac
 		return nil, ""
 	}
 	first := run("./quickstart.sh", "--no-browser", dataFlag)
+	if !strings.Contains(first, brand.ReviewCommand) {
+		t.Fatal("quickstart did not explain how to get a fresh review link")
+	}
 	link, ticket := openLink(first)
 	t.Logf("Quickstart transcript\n%s", strings.ReplaceAll(first, ticket, "[one-use ticket redacted]"))
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -180,6 +183,9 @@ esac
 		t.Fatal("quickstart printed a durable credential")
 	}
 	status := run(f.binary, "status", dataFlag)
+	if !strings.Contains(status, brand.ReviewCommand) {
+		t.Fatal("status did not explain how to get a fresh review link")
+	}
 	second := run(f.binary, "quickstart", "--yes", "--no-browser", "--install-plugin", dataFlag)
 	again, fresh := openLink(second)
 	after, err := os.ReadFile(credentialPath)
@@ -232,8 +238,8 @@ esac
 		t.Fatal("status did not report shutdown")
 	}
 	for range 2 {
-		if output := run("./start.sh", dataFlag); !strings.Contains(output, f.origin) {
-			t.Fatalf("start did not print the local URL: %s", output)
+		if output := run("./start.sh", dataFlag); !strings.Contains(output, f.origin) || !strings.Contains(output, brand.ReviewCommand) {
+			t.Fatalf("start did not print the local URL and fresh link command: %s", output)
 		}
 	}
 	for range 2 {

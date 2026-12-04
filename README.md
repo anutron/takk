@@ -24,7 +24,9 @@ to install a per-user launchd service. The terminal prompt defaults to No.
 - `./uninstall.sh` removes the checkout installation and keeps board data by default.
 
 Run `bin/takk status` to see the running server’s address and whether launchd
-manages it. For headless setup, service commands and manual provisioning, see the
+manages it. If Decide asks for a fresh review link, run
+`./quickstart.sh --no-demo --no-browser` from your project and open the printed
+link. For headless setup, service commands and manual provisioning, see the
 [quickstart guide](docs/quickstart.md).
 
 See the [REST v1 contract](internal/api/README.md) for board setup, posting,
