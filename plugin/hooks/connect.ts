@@ -9,7 +9,7 @@ type Engine = Parameters<Hook<'session.start'>>[0]
 
 export const HTTP_TIMEOUT_MS = 2_000
 
-export type Connection = { base: string; token: string; boardId: number }
+export type Connection = { base: string; token: string; boardId: number; wake: boolean }
 
 export type PaneItem = {
   id: number
@@ -35,9 +35,30 @@ async function readText($: Engine, path: string): Promise<string | undefined> {
   }
 }
 
-export async function baseUrl($: Engine): Promise<string> {
-  const port = (await $.env.get('TAKK_PORT')) || '7337'
-  return `http://127.0.0.1:${/^\d{1,5}$/.test(port) ? port : '7337'}`
+async function dataDir($: Engine): Promise<string | undefined> {
+  const dir = await $.env.get('TAKK_DATA_DIR')
+  if (dir) return dir
+  const home = await $.env.get('HOME')
+  const { platform } = await $.session.info()
+  const root = platform === 'macos'
+    ? home && `${home}/Library/Application Support`
+    : (await $.env.get('XDG_CONFIG_HOME')) || (home && `${home}/.config`)
+  return root ? `${root}/takk` : undefined
+}
+
+async function preferences($: Engine): Promise<{ base: string; wake: boolean }> {
+  const directory = await dataDir($)
+  const file = (await $.env.get('TAKK_CONFIG')) || (directory && `${directory}/config.toml`)
+  const config = file ? (await readText($, file)) || '' : ''
+  const port = (await $.env.get('TAKK_PORT')) || config.match(/^\s*port\s*=\s*(\d{1,5})\s*(?:#.*)?$/m)?.[1] || '7337'
+  const local = `http://127.0.0.1:${/^\d{1,5}$/.test(port) ? port : '7337'}`
+  // The Go service writes this section after the user answers. Read the
+  // preferred destination from the local config before sending a credential.
+  const setup = config.split(/^\s*\[(?!\[)/m).find(section => /^setup\]/.test(section)) || ''
+  const domain = /^\s*address\s*=\s*"domain"\s*$/m.test(setup)
+    ? setup.match(/^\s*domain_origin\s*=\s*"(https:\/\/[a-z0-9-]+\.[a-z0-9-]+)"\s*$/m)?.[1]
+    : undefined
+  return { base: domain || local, wake: !/^\s*wake\s*=\s*false\s*(?:#.*)?$/m.test(setup) }
 }
 
 /** Mirrors resolveToken in cmd/takk/init.go. Never logged or stored. */
@@ -48,14 +69,8 @@ export async function findToken($: Engine): Promise<string | undefined> {
   if (file) return readText($, file)
   const project = projectName(await $.session.cwd())
   if (!project) return undefined
-  const dir = await $.env.get('TAKK_DATA_DIR')
-  if (dir) return readText($, `${dir}/tokens/${project}.token`)
-  const home = await $.env.get('HOME')
-  const { platform } = await $.session.info()
-  const root = platform === 'macos'
-    ? home && `${home}/Library/Application Support`
-    : (await $.env.get('XDG_CONFIG_HOME')) || (home && `${home}/.config`)
-  return root ? readText($, `${root}/takk/tokens/${project}.token`) : undefined
+  const dir = await dataDir($)
+  return dir ? readText($, `${dir}/tokens/${project}.token`) : undefined
 }
 
 export async function request(
@@ -80,10 +95,10 @@ export async function request(
 export async function connect($: Engine): Promise<Connection> {
   const token = await findToken($)
   if (!token) throw new Error('no board credential')
-  const base = await baseUrl($)
+  const { base, wake } = await preferences($)
   const board = (await request($, base, token, 'POST', '/boards/resolve', {})) as { id?: unknown }
   if (typeof board.id !== 'number') throw new Error('board did not resolve')
-  return { base, token, boardId: board.id }
+  return { base, token, boardId: board.id, wake }
 }
 
 export async function paneSnapshot($: Engine): Promise<PaneSnapshot> {
@@ -110,12 +125,13 @@ export async function pollBoard($: Engine, conn: Connection): Promise<Poll> {
   const open = items.counts?.open
   if (typeof open !== 'number' || !Array.isArray(inbox.notices)) throw new Error('unexpected board response')
   const notices = inbox.notices.flatMap(n => typeof n?.id === 'number' ? [{ id: n.id, claimed: n.wake_claimed === true }] : [])
-  return { counts: { open }, notices }
+  return { counts: { open }, notices, wake: conn.wake }
 }
 
 export async function healthy($: Engine): Promise<boolean> {
   try {
-    const response = await $.http.fetch(`${await baseUrl($)}/healthz`, { timeoutMs: HTTP_TIMEOUT_MS, redirect: 'manual' })
+    const { base } = await preferences($)
+    const response = await $.http.fetch(`${base}/healthz`, { timeoutMs: HTTP_TIMEOUT_MS, redirect: 'manual' })
     return response.status === 204
   } catch {
     return false

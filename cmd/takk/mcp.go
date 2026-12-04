@@ -27,5 +27,9 @@ func runMCP(ctx context.Context, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
-	return mcp.Proxy(ctx, cfg.Address(), secret, &sdk.StdioTransport{})
+	origin := "http://" + cfg.Address()
+	if cfg.UsesDomain() || cfg.TLSCertFile != "" {
+		origin = cfg.ReviewOrigin()
+	}
+	return mcp.Proxy(ctx, origin, secret, &sdk.StdioTransport{})
 }

@@ -48,7 +48,7 @@ func (s *Service) emit(ctx context.Context, tx *sql.Tx, i Item, op string, now t
 		return err
 	}
 	var cutoff int64
-	err = tx.QueryRowContext(ctx, `SELECT id FROM events WHERE board_id=? ORDER BY id DESC LIMIT 1 OFFSET ?`, i.BoardID, s.settings.EventRetention).Scan(&cutoff)
+	err = tx.QueryRowContext(ctx, `SELECT id FROM events WHERE board_id=? ORDER BY id DESC LIMIT 1 OFFSET ?`, i.BoardID, s.settings().EventRetention).Scan(&cutoff)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	}
@@ -75,7 +75,7 @@ func (s *Service) PruneEvents(ctx context.Context, cursor string) error {
 	}
 	_, err = transact(ctx, s.db, func(tx *sql.Tx) (struct{}, error) {
 		var head int64
-		err := tx.QueryRowContext(ctx, `SELECT event_head FROM boards WHERE namespace=? AND id=?`, s.settings.Namespace, id).Scan(&head)
+		err := tx.QueryRowContext(ctx, `SELECT event_head FROM boards WHERE namespace=? AND id=?`, s.settings().Namespace, id).Scan(&head)
 		if errors.Is(err, sql.ErrNoRows) {
 			return struct{}{}, ErrNotFound
 		}

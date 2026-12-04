@@ -149,6 +149,16 @@ func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a access, board
 	if err := validateFeedback(response, tr, i); err != nil {
 		return reject(out, err)
 	}
+	if i.AuthorPrincipal == onboardingPrincipal && a.ID != onboardingPrincipal {
+		switch response.Action {
+		case "done":
+			return reject(out, ErrForbidden)
+		case "answer":
+			if err := validateSetupAnswer(i, response); err != nil {
+				return reject(out, err)
+			}
+		}
+	}
 
 	result := "transitioned"
 	switch tr.Feedback {
@@ -187,7 +197,7 @@ func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a access, board
 		return out, nil, err
 	}
 	out.Outcome, out.Receipt, out.AnnotationOutcomes = result, &receipt, outcomes
-	if tr.Feedback == FeedbackSilent {
+	if tr.Feedback == FeedbackSilent || i.AuthorPrincipal == onboardingPrincipal {
 		return out, nil, nil
 	}
 	ref := ReceiptRef{ActionID: response.ActionID, Action: response.Action, PrincipalID: a.ID, ItemID: i.ID, Result: result}

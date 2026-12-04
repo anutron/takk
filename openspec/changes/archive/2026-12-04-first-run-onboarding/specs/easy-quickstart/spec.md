@@ -13,7 +13,7 @@ The checkout script, CLI quickstart, and Claude Code quickstart SHALL share ques
 
 Quickstart SHALL create a dedicated demo board by default with one explanatory decision, FYI, action and todo. The decision SHALL have options and a recommendation. The demo SHALL be removable through `demo --reset`. Quickstart SHALL open `/decide` with a fresh ticket or print the URL if disabled or unavailable.
 
-#### Scenario: Headless setup
+#### Scenario: Headless non-interactive setup
 
 - **WHEN** setup runs with `--no-browser`
 - **THEN** setup provisions without prompts and prints a one-use review URL.
@@ -31,3 +31,23 @@ Quickstart SHALL complete without an installation prompt. It SHALL provide the i
 
 - **WHEN** quickstart runs inside an installed Claude Code plugin
 - **THEN** it provisions the local board without requesting installation consent.
+
+#### Scenario: Respond to the Claude plugin offer
+
+- **WHEN** Claude Code is available, the plugin is absent and the operator explicitly passes `--install-plugin`
+- **THEN** quickstart runs the displayed install command and prints launch and uninstall guidance.
+
+#### Scenario: Accept defaults with Claude available
+
+- **WHEN** the operator runs quickstart with Claude Code on PATH
+- **THEN** quickstart skips installation unless `--install-plugin` is given.
+
+#### Scenario: Quickstart runs with an installed plugin
+
+- **WHEN** the operator passes `--install-plugin` and the plugin is already installed
+- **THEN** quickstart skips installation and prints launch guidance.
+
+#### Scenario: Claude Code is missing
+
+- **WHEN** the Claude Code CLI is absent
+- **THEN** quickstart explains that Claude Code is unavailable and completes the board setup.

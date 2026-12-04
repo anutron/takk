@@ -168,4 +168,15 @@ CREATE TABLE human_sessions (
 );
 `, `
 ALTER TABLE notice_recipients ADD COLUMN wake_claim TEXT;
+`, `
+CREATE TABLE onboarding (
+    board_id INTEGER PRIMARY KEY REFERENCES boards(id),
+    step TEXT NOT NULL,
+    item_id INTEGER NOT NULL REFERENCES items(id),
+    domain_item_id INTEGER REFERENCES items(id)
+);
+`, `
+-- Add GrantCreateBoard (32) to the original default CLI agent grants (143).
+UPDATE principals SET grants = grants | 32
+WHERE role='agent' AND grants=143 AND (id=('agent-' || project) OR id GLOB 'session-agent-*');
 `}

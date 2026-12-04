@@ -53,7 +53,7 @@ func run(args []string) error {
 	defer stop()
 	switch args[0] {
 	case "quickstart":
-		return quickstartCommand(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr)
+		return quickstartCommand(ctx, args[1:], os.Stdout, os.Stderr)
 	case "status", "stop":
 		return lifecycleCommand(ctx, args[0], args[1:], os.Stdout, os.Stderr)
 	case "demo":

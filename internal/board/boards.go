@@ -39,7 +39,8 @@ const boardAccess = ` AND b.mode<>'removed-demo' AND b.namespace=? AND (?=0 OR b
 
 func (s *Service) boardArgs(a access) []any {
 	key, _, _ := s.ownership(a)
-	return []any{s.settings.Namespace, a.boardID, a.boardID, a.browserBoards, a.browserBoards, a.Role, a.ID, a.ID, a.Role, s.settings.Mode, key, key}
+	cfg := s.settings()
+	return []any{cfg.Namespace, a.boardID, a.boardID, a.browserBoards, a.browserBoards, a.Role, a.ID, a.ID, a.Role, cfg.Mode, key, key}
 }
 
 func (s *Service) boardFor(ctx context.Context, tx *sql.Tx, a access, id int64) (boardRecord, error) {
@@ -52,33 +53,41 @@ func (s *Service) boardFor(ctx context.Context, tx *sql.Tx, a access, id int64) 
 }
 
 func (s *Service) ownership(a access) (key, name string, err error) {
-	switch s.settings.Mode {
+	cfg := s.settings()
+	switch cfg.Mode {
 	case ProjectMode:
 		key, name = a.Project, a.Project
 	case SessionMode:
 		key, name = a.Session, a.Session
 	case NamedMode:
-		key, name = s.settings.Name, s.settings.Name
+		key, name = cfg.Name, cfg.Name
 	}
 	if strings.TrimSpace(key) == "" {
-		err = fmt.Errorf("%w: missing registered %s context", ErrInvalid, s.settings.Mode)
+		err = fmt.Errorf("%w: missing registered %s context", ErrInvalid, s.settings().Mode)
 	}
 	return
 }
 
 func (s *Service) resolveBoard(ctx context.Context, tx *sql.Tx, a access, explicit int64) (boardRecord, error) {
 	if explicit != 0 {
-		if !s.settings.AllowOverride && a.boardID == 0 && a.Role == Agent {
-			return boardRecord{}, ErrForbidden
+		if !s.settings().AllowOverride && a.boardID == 0 && a.Role == Agent {
+			b, err := s.resolveBoard(ctx, tx, a, 0)
+			if err != nil {
+				return b, err
+			}
+			if b.ID != explicit {
+				return boardRecord{}, ErrForbidden
+			}
+			return b, nil
 		}
 		return s.boardFor(ctx, tx, a, explicit)
 	}
 	if a.boardID != 0 {
 		return s.boardFor(ctx, tx, a, a.boardID)
 	}
-	if s.settings.AllowOverride && a.Session != "" {
+	if s.settings().AllowOverride && a.Session != "" {
 		var selected int64
-		err := tx.QueryRowContext(ctx, `SELECT board_id FROM selections WHERE namespace=? AND principal_id=? AND session=?`, s.settings.Namespace, a.ID, a.Session).Scan(&selected)
+		err := tx.QueryRowContext(ctx, `SELECT board_id FROM selections WHERE namespace=? AND principal_id=? AND session=?`, s.settings().Namespace, a.ID, a.Session).Scan(&selected)
 		if err == nil {
 			return s.boardFor(ctx, tx, a, selected)
 		}
@@ -93,11 +102,11 @@ func (s *Service) resolveBoard(ctx context.Context, tx *sql.Tx, a access, explic
 	if err != nil {
 		return boardRecord{}, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO boards(namespace, mode, ownership_key, name, owner) VALUES(?,?,?,?,?) ON CONFLICT(namespace,mode,ownership_key) DO NOTHING`, s.settings.Namespace, s.settings.Mode, key, name, a.ID); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO boards(namespace, mode, ownership_key, name, owner) VALUES(?,?,?,?,?) ON CONFLICT(namespace,mode,ownership_key) DO NOTHING`, s.settings().Namespace, s.settings().Mode, key, name, a.ID); err != nil {
 		return boardRecord{}, err
 	}
 	var id int64
-	err = tx.QueryRowContext(ctx, `SELECT id FROM boards WHERE namespace=? AND mode=? AND ownership_key=?`, s.settings.Namespace, s.settings.Mode, key).Scan(&id)
+	err = tx.QueryRowContext(ctx, `SELECT id FROM boards WHERE namespace=? AND mode=? AND ownership_key=?`, s.settings().Namespace, s.settings().Mode, key).Scan(&id)
 	if err != nil {
 		return boardRecord{}, err
 	}
@@ -113,7 +122,7 @@ func (s *Service) ResolveBoard(ctx context.Context, cred Credential, explicit in
 
 func (s *Service) CreateBoard(ctx context.Context, cred Credential, name string, selectForSession bool) (Board, error) {
 	return authorized(ctx, s, cred, GrantCreateBoard, func(tx *sql.Tx, a access) (Board, error) {
-		if !s.settings.AllowOverride || a.boardID != 0 {
+		if !s.settings().AllowOverride || a.boardID != 0 {
 			return Board{}, ErrForbidden
 		}
 		name = strings.TrimSpace(name)
@@ -121,7 +130,7 @@ func (s *Service) CreateBoard(ctx context.Context, cred Credential, name string,
 			return Board{}, ErrInvalid
 		}
 		var id int64
-		err := tx.QueryRowContext(ctx, `INSERT INTO boards(namespace,mode,ownership_key,name,owner) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id`, s.settings.Namespace, manualMode, name, name, a.ID).Scan(&id)
+		err := tx.QueryRowContext(ctx, `INSERT INTO boards(namespace,mode,ownership_key,name,owner) VALUES(?,?,?,?,?) ON CONFLICT DO NOTHING RETURNING id`, s.settings().Namespace, manualMode, name, name, a.ID).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return Board{}, ErrConflict
 		}
@@ -139,17 +148,17 @@ func (s *Service) CreateBoard(ctx context.Context, cred Credential, name string,
 
 func (s *Service) selectBoard(ctx context.Context, tx *sql.Tx, a access, id int64) error {
 	_, err := tx.ExecContext(ctx, `INSERT INTO selections(namespace,principal_id,session,board_id) VALUES(?,?,?,?)
-		ON CONFLICT(namespace,principal_id,session) DO UPDATE SET board_id=excluded.board_id`, s.settings.Namespace, a.ID, a.Session, id)
+		ON CONFLICT(namespace,principal_id,session) DO UPDATE SET board_id=excluded.board_id`, s.settings().Namespace, a.ID, a.Session, id)
 	return err
 }
 
 func (s *Service) SelectBoard(ctx context.Context, cred Credential, id int64) error {
 	_, err := authorized(ctx, s, cred, GrantRead, func(tx *sql.Tx, a access) (struct{}, error) {
-		if !s.settings.AllowOverride || a.boardID != 0 || a.browserBoards != "" || a.Session == "" {
+		if !s.settings().AllowOverride || a.boardID != 0 || a.browserBoards != "" || a.Session == "" {
 			return struct{}{}, ErrForbidden
 		}
 		if id == 0 {
-			_, err := tx.ExecContext(ctx, `DELETE FROM selections WHERE namespace=? AND principal_id=? AND session=?`, s.settings.Namespace, a.ID, a.Session)
+			_, err := tx.ExecContext(ctx, `DELETE FROM selections WHERE namespace=? AND principal_id=? AND session=?`, s.settings().Namespace, a.ID, a.Session)
 			return struct{}{}, err
 		}
 		if _, err := s.boardFor(ctx, tx, a, id); err != nil {

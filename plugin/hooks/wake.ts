@@ -9,7 +9,7 @@ export const POLL_MS = 5_000
 export const MAX_BACKOFF_MS = 60_000
 export type Notice = { id: number; claimed?: boolean }
 export type Counts = { open: number }
-export type Poll = { counts: Counts; notices: Notice[] }
+export type Poll = { counts: Counts; notices: Notice[]; wake?: boolean }
 
 export interface WakeEnv {
   /** Fetch the board counts and pending notices; throws when unreachable. */
@@ -76,6 +76,7 @@ export class Waker {
     if (!(await this.current())) return
     this.last = { open: polled.counts.open, answered: polled.notices.length }
     await this.env.publish({ ...this.last, isOffline: false })
+    if (polled.wake === false) return
 
     const fresh = polled.notices.filter(n => !n.claimed).map(n => n.id)
     if (fresh.length === 0) return

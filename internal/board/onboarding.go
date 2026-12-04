@@ -1,0 +1,279 @@
+package board
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+const (
+	onboardingMode      OwnershipMode = "onboarding"
+	onboardingPrincipal               = "board-setup"
+	setupStart                        = "start"
+	setupAddress                      = "address"
+	setupRouting                      = "routing"
+	setupOverride                     = "override"
+	setupKinds                        = "kinds"
+	setupWake                         = "wake"
+	setupTrial                        = "trial"
+	setupComplete                     = "complete"
+)
+
+var setupActor = access{Principal: Principal{ID: onboardingPrincipal, Role: Integration}}
+
+// SetupPreferences contains only settings exposed by the setup cards.
+type SetupPreferences struct {
+	Address       string
+	LocalURL      string
+	DomainURL     string
+	Mode          OwnershipMode
+	Name          string
+	AllowOverride bool
+	Kinds         []string
+	Wake          bool
+}
+
+func (s *Service) PrepareOnboarding(ctx context.Context, human Credential) (Board, error) {
+	return authorized(ctx, s, human, GrantRead|GrantRespond, func(tx *sql.Tx, reviewer access) (Board, error) {
+		if human.browser || reviewer.Role != Human || reviewer.boardID != 0 {
+			return Board{}, ErrForbidden
+		}
+		b, err := s.setupBoard(ctx, tx)
+		if err == nil {
+			return b.Board, err
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return Board{}, err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO principals(id,role,project,session,grants)
+			VALUES(?,?,'','',0) ON CONFLICT DO NOTHING`, setupActor.ID, setupActor.Role); err != nil {
+			return Board{}, err
+		}
+		b, err = scanBoard(tx.QueryRowContext(ctx, `INSERT INTO boards(namespace,mode,ownership_key,name,owner,kinds)
+			VALUES(?,?,'setup','Getting started',?,'["decision","action","fyi"]')
+			RETURNING id,name,mode,owner,ownership_key,kinds,event_head,event_floor`,
+			s.settings().Namespace, onboardingMode, reviewer.ID))
+		if err != nil {
+			return Board{}, err
+		}
+		item, err := s.postSetupCard(ctx, tx, b, setupStart, SetupPreferences{})
+		if err != nil {
+			return Board{}, err
+		}
+		_, err = tx.ExecContext(ctx, `INSERT INTO onboarding(board_id,step,item_id) VALUES(?,?,?)`, b.ID, setupStart, item.ID)
+		return b.Board, err
+	})
+}
+
+func (s *Service) setupBoard(ctx context.Context, tx *sql.Tx) (boardRecord, error) {
+	return scanBoard(tx.QueryRowContext(ctx, `SELECT `+boardColumns+` FROM boards b
+		WHERE b.namespace=? AND b.mode=? AND b.ownership_key='setup'`, s.settings().Namespace, onboardingMode))
+}
+
+// AdvanceOnboarding replays an accepted answer until the preference is stored
+// and its successor is committed. Saving the same preference twice is safe.
+func (s *Service) AdvanceOnboarding(ctx context.Context, preferences SetupPreferences, save func(SetupPreferences) error, domainAction func() (string, error)) (bool, error) {
+	return transact(ctx, s.db, func(tx *sql.Tx) (bool, error) {
+		b, err := s.setupBoard(ctx, tx)
+		if errors.Is(err, sql.ErrNoRows) {
+			return false, nil
+		}
+		if err != nil {
+			return false, err
+		}
+		var step string
+		var itemID int64
+		var domainID sql.NullInt64
+		err = tx.QueryRowContext(ctx, `SELECT step,item_id,domain_item_id FROM onboarding WHERE board_id=?`, b.ID).
+			Scan(&step, &itemID, &domainID)
+		if err != nil || step == setupTrial || step == setupComplete {
+			return domainID.Valid, err
+		}
+		item, err := readItem(ctx, tx, b.ID, itemID)
+		if err != nil || !item.Terminal {
+			return domainID.Valid, err
+		}
+		var next string
+		switch step {
+		case setupStart:
+			next = setupAddress
+		case setupAddress:
+			preferences.Address = item.Choice
+			if item.Choice == "domain" {
+				commands, err := domainAction()
+				if err != nil {
+					return false, err
+				}
+				body := "The board will check the HTTPS address and mark this step done once it answers."
+				if commands != "" {
+					body = "Run the commands below to let puma-dev serve your board over HTTPS. " + body
+				}
+				action, err := s.postOnBoard(ctx, tx, setupActor, b,
+					setupAction("Set up your board address", body, commands))
+				if err != nil {
+					return false, err
+				}
+				domainID = sql.NullInt64{Int64: action.ID, Valid: true}
+			}
+			next = setupRouting
+		case setupRouting:
+			preferences.Mode = OwnershipMode(item.Choice)
+			if preferences.Mode == NamedMode {
+				preferences.Name = strings.TrimSpace(item.Note)
+			}
+			next = setupOverride
+		case setupOverride:
+			preferences.AllowOverride = item.Choice == "allow"
+			next = setupKinds
+		case setupKinds:
+			if item.Choice == "choose" {
+				preferences.Kinds = setupKindKeys(item.Note)
+				if err := s.addSetupKinds(ctx, tx, preferences.Kinds); err != nil {
+					return false, err
+				}
+			}
+			next = setupWake
+		case setupWake:
+			preferences.Wake = item.Choice == "wake"
+			next = setupTrial
+		default:
+			return false, fmt.Errorf("unknown setup step %q", step)
+		}
+		if step != setupStart {
+			if err := save(preferences); err != nil {
+				return false, err
+			}
+		}
+		nextItem, err := s.postSetupCard(ctx, tx, b, next, preferences)
+		if err != nil {
+			return false, err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE onboarding SET step=?,item_id=?,domain_item_id=? WHERE board_id=?`, next, nextItem.ID, domainID, b.ID)
+		return domainID.Valid, err
+	})
+}
+
+func (s *Service) ConfirmSetupDomain(ctx context.Context, save func() error) error {
+	_, err := transact(ctx, s.db, func(tx *sql.Tx) (bool, error) {
+		b, err := s.setupBoard(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		var id sql.NullInt64
+		err = tx.QueryRowContext(ctx, `SELECT domain_item_id FROM onboarding WHERE board_id=?`, b.ID).Scan(&id)
+		if err != nil || !id.Valid {
+			return false, err
+		}
+		if err := save(); err != nil {
+			return false, err
+		}
+		if err := s.resolveSetupAction(ctx, tx, b.ID, id.Int64, "The HTTPS address is ready."); err != nil {
+			return false, err
+		}
+		_, err = tx.ExecContext(ctx, `UPDATE onboarding SET domain_item_id=NULL WHERE board_id=?`, b.ID)
+		return true, err
+	})
+	return err
+}
+
+func (s *Service) completeSetupTrial(ctx context.Context, tx *sql.Tx, b boardRecord, a access) error {
+	if a.Role != Agent || b.Mode == onboardingMode || b.Mode == demoMode {
+		return nil
+	}
+	setup, err := s.setupBoard(ctx, tx)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	var id int64
+	err = tx.QueryRowContext(ctx, `SELECT item_id FROM onboarding WHERE board_id=? AND step=?`, setup.ID, setupTrial).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := s.resolveSetupAction(ctx, tx, setup.ID, id, "An agent posted its first item."); err != nil {
+		return err
+	}
+	if _, err := s.postSetupCard(ctx, tx, setup, setupComplete, SetupPreferences{}); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE onboarding SET step=? WHERE board_id=?`, setupComplete, setup.ID)
+	return err
+}
+
+func (s *Service) resolveSetupAction(ctx context.Context, tx *sql.Tx, boardID, itemID int64, note string) error {
+	item, err := readItem(ctx, tx, boardID, itemID)
+	if err != nil {
+		return err
+	}
+	result, _, err := s.applyResponse(ctx, tx, setupActor, boardID, Response{
+		ActionID: fmt.Sprintf("setup-done-%d", itemID), ItemID: itemID,
+		ExpectedRevision: item.Revision, Action: "done", Note: note,
+	}, time.Now().UTC())
+	if err == nil && result.Outcome != "resolved" {
+		err = fmt.Errorf("could not complete setup action: %s", result.Error)
+	}
+	return err
+}
+
+func validateSetupAnswer(i Item, response Response) error {
+	if response.Choice == "other" {
+		return ErrInvalid
+	}
+	switch i.Subject {
+	case routingQuestion:
+		if response.Choice == "named" && !validText(strings.TrimSpace(response.Note), 128, true) {
+			return fmt.Errorf("%w: enter a board name of up to 128 bytes", ErrInvalid)
+		}
+	case kindsQuestion:
+		if response.Choice == "choose" {
+			keys := setupKindKeys(response.Note)
+			if len(keys) == 0 || !validKindList(keys) || setupCustomCount(keys) > 1 {
+				return fmt.Errorf("%w: enter preset kinds and at most one custom kind as namespace/name", ErrInvalid)
+			}
+		}
+	}
+	return nil
+}
+
+func setupKindKeys(note string) []string {
+	return strings.FieldsFunc(strings.ToLower(note), func(r rune) bool { return r == ',' || r == ' ' || r == '\n' || r == '\t' || r == '\r' })
+}
+
+func setupCustomCount(keys []string) int {
+	n := 0
+	for _, key := range keys {
+		if strings.Contains(key, "/") {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *Service) addSetupKinds(ctx context.Context, tx *sql.Tx, keys []string) error {
+	for _, key := range keys {
+		_, name, custom := strings.Cut(key, "/")
+		if !custom {
+			continue
+		}
+		k, _ := presets("fyi")
+		k.Key, k.Label, k.Purpose = key, strings.ReplaceAll(name, "-", " "), "Share a project update for this custom category."
+		raw, err := json.Marshal(k)
+		if err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO kinds(namespace,key,version,definition) VALUES(?,?,?,?) ON CONFLICT DO NOTHING`,
+			s.settings().Namespace, k.Key, k.Version, string(raw)); err != nil {
+			return err
+		}
+	}
+	return nil
+}

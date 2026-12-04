@@ -44,6 +44,16 @@ test('an answer wakes the idle session once with the fixed hint', async () => {
   expect(log.published[0]).toEqual({ open: 3, answered: 1, isOffline: false })
 })
 
+test('disabling wake leaves pending answers visible without claiming them', async () => {
+  const { waker, log } = harness({ polls: [{ ...answered(7), wake: false }, answered(7)] })
+  await waker.tick()
+  expect(log.published[0]).toEqual({ open: 3, answered: 1, isOffline: false })
+  expect(log.woken).toEqual([])
+  expect(log.submits).toEqual([])
+  await waker.tick()
+  expect(log.submits).toEqual([WAKE_HINT])
+})
+
 test('the hint carries no human-authored text', async () => {
   expect(WAKE_HINT).not.toMatch(/[{}<>]/)
   expect(WAKE_HINT).toContain('board_answers')

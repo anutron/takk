@@ -13,4 +13,4 @@ vet:
 	go vet ./...
 
 e2e:
-	go test -tags=e2e -count=1 -v ./e2e
+	go test -tags=e2e -count=1 -v ./e2e ./cmd/takk

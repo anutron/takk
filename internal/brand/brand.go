@@ -5,4 +5,10 @@ import "strings"
 
 const Name = "takk"
 
+// The IANA root-zone list of 2026-12-04 did not delegate the board suffix.
+// Recheck the list and update the setup card if changing this hostname.
+const DomainHost = "takk.board"
+
+func LocalHost() string { return Name + ".localhost" }
+
 func EnvPrefix() string { return strings.ToUpper(Name) + "_" }

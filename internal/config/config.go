@@ -23,6 +23,13 @@ type Config struct {
 	EventRetention int       `toml:"event_retention"`
 	TLSCertFile    string    `toml:"tls_cert_file"`
 	TLSKeyFile     string    `toml:"tls_key_file"`
+	Setup          Setup     `toml:"setup"`
+}
+
+type Setup struct {
+	Address      string `toml:"address"`
+	DomainOrigin string `toml:"domain_origin"`
+	Wake         bool   `toml:"wake"`
 }
 
 type Ownership struct {
@@ -57,17 +64,9 @@ func LoadFor(dir string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	path := os.Getenv(prefix + "CONFIG")
-	required := path != ""
-	if !required {
-		path = (Config{DataDir: dir}).ConfigPath()
-	}
-	cfg := Config{
-		DataDir: dir, Listen: "127.0.0.1", Port: 7337,
-		Board:          Ownership{Mode: board.ProjectMode, Namespace: "default", AllowOverride: true},
-		Kinds:          []string{"decision", "fyi", "action", "todo"},
-		EventRetention: 10000,
-	}
+	path := (Config{DataDir: dir}).ConfigPath()
+	required := os.Getenv(prefix+"CONFIG") != ""
+	cfg := Defaults(dir)
 	meta, err := toml.DecodeFile(path, &cfg)
 	if err != nil && (required || !errors.Is(err, os.ErrNotExist)) {
 		// TOML parser diagnostics can include arbitrary configuration text.
@@ -101,6 +100,16 @@ func LoadFor(dir string) (Config, error) {
 	return cfg, nil
 }
 
+func Defaults(dir string) Config {
+	return Config{
+		DataDir: dir, Listen: "127.0.0.1", Port: 7337,
+		Board:          Ownership{Mode: board.ProjectMode, Namespace: "default", AllowOverride: true},
+		Kinds:          []string{"decision", "fyi", "action", "todo"},
+		EventRetention: 10000,
+		Setup:          Setup{Address: "localhost", Wake: true},
+	}
+}
+
 func (c Config) ValidateListener() error {
 	if net.ParseIP(c.Listen) == nil {
 		return errors.New("listen address must be an IP address")
@@ -116,7 +125,30 @@ func (c Config) ValidateListener() error {
 
 func (c Config) Address() string      { return net.JoinHostPort(c.Listen, strconv.Itoa(c.Port)) }
 func (c Config) DatabasePath() string { return filepath.Join(c.DataDir, "board.sqlite") }
-func (c Config) ConfigPath() string   { return filepath.Join(c.DataDir, "config.toml") }
+func (c Config) ConfigPath() string {
+	if path := os.Getenv(brand.EnvPrefix() + "CONFIG"); path != "" {
+		return path
+	}
+	return filepath.Join(c.DataDir, "config.toml")
+}
+
+func (c Config) LocalURL() string {
+	if c.TLSCertFile != "" {
+		return "https://" + c.Address()
+	}
+	return "http://" + net.JoinHostPort(brand.LocalHost(), strconv.Itoa(c.Port))
+}
+
+func (c Config) ReviewOrigin() string {
+	if c.UsesDomain() {
+		return "https://" + brand.DomainHost
+	}
+	return c.LocalURL()
+}
+
+func (c Config) UsesDomain() bool {
+	return c.Setup.Address == "domain" && c.Setup.DomainOrigin == "https://"+brand.DomainHost
+}
 func (c Config) Settings() board.Settings {
 	return board.Settings{Mode: c.Board.Mode, Namespace: c.Board.Namespace, Name: c.Board.Name,
 		AllowOverride: c.Board.AllowOverride, EnabledKinds: c.Kinds, EventRetention: c.EventRetention}
