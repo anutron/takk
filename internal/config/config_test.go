@@ -1,0 +1,37 @@
+package config
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/anutron/takk/internal/board"
+	"github.com/anutron/takk/internal/brand"
+)
+
+func TestLoad(t *testing.T) {
+	dir := t.TempDir()
+	prefix := brand.EnvPrefix()
+	t.Setenv(prefix+"DATA_DIR", dir)
+	t.Setenv(prefix+"CONFIG", "")
+	t.Setenv(prefix+"LISTEN_ADDRESS", "")
+	t.Setenv(prefix+"PORT", "")
+	cfg, err := Load()
+	if err != nil || cfg.Listen != "127.0.0.1" || cfg.Board.Mode != board.ProjectMode || len(cfg.Kinds) != 4 {
+		t.Fatalf("defaults: %+v, %v", cfg, err)
+	}
+	path := filepath.Join(dir, "other.toml")
+	if err := os.WriteFile(path, []byte("port = 8080\nkinds = [\"todo\", \"custom/work\"]\n[board]\nmode = \"named\"\nname = \"shared\"\nallow_override = false\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv(prefix+"CONFIG", path)
+	t.Setenv(prefix+"PORT", "8081")
+	cfg, err = Load()
+	if err != nil || cfg.Address() != "127.0.0.1:8081" || cfg.Board.Name != "shared" || cfg.Board.AllowOverride || len(cfg.Kinds) != 2 {
+		t.Fatalf("overrides: %+v, %v", cfg, err)
+	}
+	t.Setenv(prefix+"LISTEN_ADDRESS", "0.0.0.0")
+	if _, err := Load(); err == nil {
+		t.Fatal("accepted off-loopback address")
+	}
+}

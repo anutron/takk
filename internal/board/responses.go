@@ -1,0 +1,290 @@
+package board
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+type acceptedFeedback struct {
+	recipient string
+	ref       ReceiptRef
+	subject   string
+	note      string
+}
+
+// Respond submits one board batch. Input and revision failures are reported per
+// action. A storage error aborts the batch, including its receipts and notice.
+func (s *Service) Respond(ctx context.Context, cred Credential, boardID int64, responses []Response) ([]ResponseResult, error) {
+	return authorized(ctx, s, cred, GrantRespond, func(tx *sql.Tx, a access) ([]ResponseResult, error) {
+		if len(responses) == 0 || len(responses) > 16 {
+			return nil, ErrInvalid
+		}
+		b, err := s.boardFor(ctx, tx, a, boardID)
+		if err != nil {
+			return nil, err
+		}
+		now := time.Now().UTC()
+		results := make([]ResponseResult, 0, len(responses))
+		var feedback []acceptedFeedback
+		for _, response := range responses {
+			result, notice, err := s.applyResponse(ctx, tx, a, b.ID, response, now)
+			if err != nil {
+				return nil, err
+			}
+			results = append(results, result)
+			if notice != nil {
+				feedback = append(feedback, *notice)
+			}
+		}
+		if err := writeNotice(ctx, tx, b.ID, feedback, now); err != nil {
+			return nil, err
+		}
+		return results, nil
+	})
+}
+
+// Resolve submits a single action. Like Respond it uses a stable action ID,
+// expected revision and the pinned definition's actor and transition rules.
+func (s *Service) Resolve(ctx context.Context, cred Credential, boardID int64, response Response) (ResponseResult, error) {
+	results, err := s.Respond(ctx, cred, boardID, []Response{response})
+	if err != nil {
+		return ResponseResult{}, err
+	}
+	return results[0], nil
+}
+
+func reject(r ResponseResult, err error) (ResponseResult, *acceptedFeedback, error) {
+	switch {
+	case errors.Is(err, ErrConflict):
+		r.Outcome = "conflict"
+	case errors.Is(err, ErrForbidden):
+		r.Outcome = "forbidden"
+	case errors.Is(err, ErrNotFound):
+		r.Outcome = "not_found"
+	case errors.Is(err, ErrClosed):
+		r.Outcome = "closed"
+	default:
+		r.Outcome = "invalid"
+	}
+	r.Error = err.Error()
+	return r, nil, nil
+}
+
+func (s *Service) applyResponse(ctx context.Context, tx *sql.Tx, a access, boardID int64, response Response, now time.Time) (ResponseResult, *acceptedFeedback, error) {
+	out := ResponseResult{ActionID: response.ActionID, ItemID: response.ItemID}
+	if !identifier.MatchString(response.ActionID) || !kindPart.MatchString(response.Action) || response.ItemID <= 0 || response.ExpectedRevision <= 0 ||
+		!validText(response.Choice, 4096, false) || !validText(response.Note, 4096, false) || !ValidBoardAnnotationEnvelope(response.Annotations) {
+		return reject(out, ErrInvalid)
+	}
+	actor, err := actorFor(ctx, tx, a, response.Actor)
+	if errors.Is(err, ErrForbidden) {
+		return reject(out, err)
+	}
+	if err != nil {
+		return out, nil, err
+	}
+	// Quotes are derived output. Do not accept client-invented feedback.
+	for _, annotation := range response.Annotations {
+		if annotation.Quote != "" || annotation.QuoteTruncated {
+			return reject(out, ErrInvalid)
+		}
+	}
+	raw, err := json.Marshal(response)
+	if err != nil {
+		return out, nil, err
+	}
+	fingerprint := sha256.Sum256(raw)
+	receipt, previous, err := readReceipt(ctx, tx, boardID, a.ID, response.ActionID)
+	if err == nil {
+		if !bytes.Equal(fingerprint[:], previous) {
+			return reject(out, ErrConflict)
+		}
+		out.Outcome, out.Receipt = receipt.Result, &receipt
+		out.AnnotationOutcomes = receipt.AnnotationOutcomes
+		return out, nil, nil
+	}
+	if !errors.Is(err, ErrNotFound) {
+		return out, nil, err
+	}
+
+	i, err := readItem(ctx, tx, boardID, response.ItemID)
+	if errors.Is(err, ErrNotFound) {
+		return reject(out, err)
+	}
+	if err != nil {
+		return out, nil, err
+	}
+	if i.Terminal {
+		out.Item = &i
+		return reject(out, ErrClosed)
+	}
+	if err := checkRevision(i, response.ExpectedRevision); err != nil {
+		out.Item = &i
+		return reject(out, err)
+	}
+	k, err := s.loadKind(ctx, tx, i.Kind, i.KindVersion)
+	if err != nil {
+		return out, nil, err
+	}
+	tr, ok := k.transition(response.Action, i.State)
+	if !ok {
+		return reject(out, fmt.Errorf("%w: unsupported transition", ErrInvalid))
+	}
+	if a.Role != Administrator && (!slices.Contains(tr.Roles, a.Role) || tr.AssigneeOnly && a.Role != Human && i.Assignee != actor) {
+		return reject(out, ErrForbidden)
+	}
+	annotations, outcomes, valid := validateBoardAnnotations(i, k, response.Annotations)
+	if !valid {
+		out.AnnotationOutcomes = outcomes
+		return reject(out, fmt.Errorf("%w: annotations do not match the item revision", ErrInvalid))
+	}
+	if err := validateFeedback(response, tr, i); err != nil {
+		return reject(out, err)
+	}
+
+	result := "transitioned"
+	switch tr.Feedback {
+	case FeedbackComment:
+		result = "commented"
+	case FeedbackAnswer:
+		result = "answered"
+	}
+	if tr.Feedback != FeedbackComment {
+		state, _ := k.state(tr.To)
+		i.State, i.Terminal = state.Key, state.Terminal
+		setRevision(&i, now, a, actor)
+		if tr.StampStart {
+			i.StartedAt = &now
+			result = "started"
+		}
+		if i.Terminal {
+			result = "resolved"
+			i.Outcome, i.Choice, i.Note = response.Action, response.Choice, response.Note
+		}
+		setAttention(&i, k)
+		if err := s.saveItem(ctx, tx, i, response.ExpectedRevision, response.Action, now); err != nil {
+			return out, nil, err
+		}
+	} else if err := s.emit(ctx, tx, i, response.Action, now); err != nil {
+		return out, nil, err
+	}
+	receipt = Receipt{ActionID: response.ActionID, OriginalRevision: response.ExpectedRevision, Action: response.Action, Result: result,
+		Item: i, Choice: response.Choice, Note: response.Note, Annotations: annotations, AnnotationOutcomes: outcomes, PrincipalID: a.ID, Actor: actor, At: now}
+	raw, err = json.Marshal(receipt)
+	if err != nil {
+		return out, nil, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO receipts(board_id,actor_id,action_id,recipient,fingerprint,payload) VALUES(?,?,?,?,?,?)`,
+		boardID, a.ID, response.ActionID, i.Assignee, fingerprint[:], string(raw)); err != nil {
+		return out, nil, err
+	}
+	out.Outcome, out.Receipt, out.AnnotationOutcomes = result, &receipt, outcomes
+	if tr.Feedback == FeedbackSilent {
+		return out, nil, nil
+	}
+	ref := ReceiptRef{ActionID: response.ActionID, Action: response.Action, PrincipalID: a.ID, ItemID: i.ID, Result: result}
+	return out, &acceptedFeedback{recipient: i.Assignee, ref: ref, subject: i.Subject, note: response.Note}, nil
+}
+
+func validateFeedback(r Response, tr Transition, i Item) error {
+	switch tr.Feedback {
+	case FeedbackSilent:
+		if r.Note != "" || r.Choice != "" || len(r.Annotations) != 0 {
+			return ErrInvalid
+		}
+	case FeedbackComment:
+		if r.Choice != "" || strings.TrimSpace(r.Note) == "" && len(r.Annotations) == 0 {
+			return ErrInvalid
+		}
+	case FeedbackTransition:
+		if r.Choice != "" || !tr.AllowAnnotations && len(r.Annotations) != 0 ||
+			tr.RequireFeedback && strings.TrimSpace(r.Note) == "" && len(r.Annotations) == 0 {
+			return ErrInvalid
+		}
+	case FeedbackAnswer:
+		if tr.OptionsField == "" || i.Fields[tr.OptionsField] == nil {
+			if strings.TrimSpace(r.Choice) == "" && strings.TrimSpace(r.Note) == "" {
+				return ErrInvalid
+			}
+			return nil
+		}
+		structure, err := parseOptions(i.Fields[tr.OptionsField])
+		if err != nil {
+			return err
+		}
+		if r.Choice == "other" {
+			if strings.TrimSpace(r.Note) == "" {
+				return ErrInvalid
+			}
+			return nil
+		}
+		for _, opt := range structure.Options {
+			if opt.ID == r.Choice {
+				if structure.RequireAlternateNote && opt.ID != structure.Recommended && strings.TrimSpace(r.Note) == "" {
+					return ErrInvalid
+				}
+				return nil
+			}
+		}
+		return ErrInvalid
+	}
+	return nil
+}
+
+func readReceipt(ctx context.Context, tx *sql.Tx, boardID int64, principalID, actionID string) (Receipt, []byte, error) {
+	var receipt Receipt
+	var raw string
+	var fingerprint []byte
+	err := tx.QueryRowContext(ctx, `SELECT fingerprint,payload FROM receipts WHERE board_id=? AND actor_id=? AND action_id=?`, boardID, principalID, actionID).Scan(&fingerprint, &raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return receipt, nil, ErrNotFound
+	}
+	if err != nil {
+		return receipt, nil, err
+	}
+	err = json.Unmarshal([]byte(raw), &receipt)
+	return receipt, fingerprint, err
+}
+
+// GetReceipt permits the submitting principal or the authorized feedback
+// recipient to recover the complete response. An empty author means caller.
+func (s *Service) GetReceipt(ctx context.Context, cred Credential, boardID int64, author, actionID string) (Receipt, error) {
+	return authorized(ctx, s, cred, 0, func(tx *sql.Tx, a access) (Receipt, error) {
+		if _, err := s.boardFor(ctx, tx, a, boardID); err != nil {
+			return Receipt{}, err
+		}
+		if author == "" {
+			author = a.ID
+		}
+		if !identifier.MatchString(author) || !identifier.MatchString(actionID) {
+			return Receipt{}, ErrInvalid
+		}
+		if author == a.ID {
+			if !a.has(GrantRespond) {
+				return Receipt{}, ErrForbidden
+			}
+		} else if a.Role != Administrator {
+			if !a.has(GrantInbox) {
+				return Receipt{}, ErrForbidden
+			}
+			var allowed bool
+			err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM receipts WHERE board_id=? AND actor_id=? AND action_id=? AND recipient=?)`, boardID, author, actionID, a.ID).Scan(&allowed)
+			if err != nil {
+				return Receipt{}, err
+			}
+			if !allowed {
+				return Receipt{}, ErrNotFound
+			}
+		}
+		receipt, _, err := readReceipt(ctx, tx, boardID, author, actionID)
+		return receipt, err
+	})
+}

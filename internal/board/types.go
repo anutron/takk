@@ -1,0 +1,236 @@
+package board
+
+import (
+	"encoding/json"
+	"errors"
+	"time"
+)
+
+var (
+	ErrInvalid         = errors.New("invalid board operation")
+	ErrForbidden       = errors.New("board operation forbidden")
+	ErrUnauthenticated = errors.New("invalid or expired credential")
+	ErrNotFound        = errors.New("board resource not found")
+	ErrConflict        = errors.New("board revision or identity conflict")
+	ErrClosed          = errors.New("item is closed")
+)
+
+type OwnershipMode string
+
+const (
+	ProjectMode OwnershipMode = "project"
+	SessionMode OwnershipMode = "session"
+	NamedMode   OwnershipMode = "named"
+)
+
+type Settings struct {
+	Mode           OwnershipMode
+	Namespace      string
+	Name           string
+	AllowOverride  bool
+	EnabledKinds   []string
+	EventRetention int
+}
+
+type Role string
+
+const (
+	Administrator Role = "administrator"
+	Integration   Role = "integration"
+	Agent         Role = "agent"
+	Human         Role = "human"
+)
+
+type Grant uint32
+
+const (
+	GrantRead Grant = 1 << iota
+	GrantPost
+	GrantUpdate
+	GrantRespond
+	GrantCreateBoard
+	GrantAuthorKind
+	GrantManageBoard
+	GrantInbox
+	GrantDelegate
+)
+
+const allGrants = GrantRead | GrantPost | GrantUpdate | GrantRespond | GrantCreateBoard | GrantAuthorKind | GrantManageBoard | GrantInbox | GrantDelegate
+
+type Principal struct {
+	ID      string
+	Role    Role
+	Project string
+	Session string
+	Grants  Grant
+}
+
+type Credential struct{ secret string }
+
+func Bearer(secret string) Credential { return Credential{secret: secret} }
+func (Credential) String() string     { return "[redacted credential]" }
+func (Credential) GoString() string   { return "[redacted credential]" }
+
+type Token struct {
+	ID          string
+	PrincipalID string
+	BoardID     int64
+	ExpiresAt   time.Time
+	Revoked     bool
+}
+
+type IssuedToken struct {
+	Token
+	Secret string `json:"-"`
+}
+
+func (IssuedToken) String() string   { return "[issued token]" }
+func (IssuedToken) GoString() string { return "[issued token]" }
+
+type Board struct {
+	ID    int64         `json:"id"`
+	Name  string        `json:"name"`
+	Mode  OwnershipMode `json:"mode"`
+	Owner string        `json:"owner"`
+}
+
+type Item struct {
+	ID                 int64                      `json:"id"`
+	BoardID            int64                      `json:"board_id"`
+	Kind               string                     `json:"kind"`
+	KindVersion        int                        `json:"kind_version"`
+	Subject            string                     `json:"subject"`
+	Body               string                     `json:"body"`
+	Fields             map[string]json.RawMessage `json:"fields,omitempty"`
+	State              string                     `json:"state"`
+	Terminal           bool                       `json:"terminal"`
+	Revision           int64                      `json:"revision"`
+	Read               bool                       `json:"read"`
+	AttentionUnread    bool                       `json:"attention_unread"`
+	CreatedAt          time.Time                  `json:"created_at"`
+	UpdatedAt          time.Time                  `json:"updated_at"`
+	DeferredAt         *time.Time                 `json:"deferred_at,omitempty"`
+	StartedAt          *time.Time                 `json:"started_at,omitempty"`
+	Author             string                     `json:"author"`
+	UpdatedBy          string                     `json:"updated_by"`
+	AuthorPrincipal    string                     `json:"author_principal"`
+	UpdatedByPrincipal string                     `json:"updated_by_principal"`
+	Assignee           string                     `json:"assignee"`
+	Outcome            string                     `json:"outcome,omitempty"`
+	Choice             string                     `json:"choice,omitempty"`
+	Note               string                     `json:"note,omitempty"`
+}
+
+type PostInput struct {
+	Kind     string                     `json:"kind"`
+	Subject  string                     `json:"subject"`
+	Body     string                     `json:"body"`
+	Fields   map[string]json.RawMessage `json:"fields,omitempty"`
+	Assignee string                     `json:"assignee,omitempty"`
+	// Actor is an optional registered identity for audited integration writes.
+	Actor string `json:"actor,omitempty"`
+}
+
+type UpdateInput struct {
+	Subject *string `json:"subject,omitempty"`
+	Body    *string `json:"body,omitempty"`
+	// Fields merges by key. A JSON null removes that key.
+	Fields map[string]json.RawMessage `json:"fields,omitempty"`
+	Actor  string                     `json:"actor,omitempty"`
+}
+
+type ListFilter struct {
+	Kind            string
+	State           string
+	IncludeClosed   bool
+	IncludeDeferred bool
+	AfterID         int64
+	Limit           int
+}
+
+type ItemCounts struct {
+	Open     int `json:"open"`
+	Deferred int `json:"deferred"`
+	Closed   int `json:"closed"`
+	Unread   int `json:"unread"`
+}
+
+type Counts struct {
+	ItemCounts
+	ByKind map[string]ItemCounts `json:"by_kind"`
+}
+
+type Snapshot struct {
+	Items  []Item `json:"items"`
+	Counts Counts `json:"counts"`
+	Cursor string `json:"cursor"`
+	NextID int64  `json:"next_id,omitempty"`
+}
+
+type Response struct {
+	ActionID         string       `json:"action_id"`
+	ItemID           int64        `json:"item_id"`
+	ExpectedRevision int64        `json:"expected_revision"`
+	Action           string       `json:"action"`
+	Choice           string       `json:"choice,omitempty"`
+	Note             string       `json:"note,omitempty"`
+	Annotations      []Annotation `json:"annotations,omitempty"`
+	Actor            string       `json:"actor,omitempty"`
+}
+
+type ResponseResult struct {
+	ActionID           string              `json:"action_id"`
+	ItemID             int64               `json:"item_id"`
+	Outcome            string              `json:"outcome"`
+	Receipt            *Receipt            `json:"receipt,omitempty"`
+	Item               *Item               `json:"item,omitempty"`
+	AnnotationOutcomes []AnnotationOutcome `json:"annotation_outcomes,omitempty"`
+	Error              string              `json:"error,omitempty"`
+}
+
+type Receipt struct {
+	ActionID           string              `json:"action_id"`
+	OriginalRevision   int64               `json:"original_revision"`
+	Action             string              `json:"action"`
+	Result             string              `json:"result"`
+	Item               Item                `json:"item"`
+	Choice             string              `json:"choice,omitempty"`
+	Note               string              `json:"note,omitempty"`
+	Annotations        []Annotation        `json:"annotations,omitempty"`
+	AnnotationOutcomes []AnnotationOutcome `json:"annotation_outcomes,omitempty"`
+	PrincipalID        string              `json:"principal_id"`
+	Actor              string              `json:"actor"`
+	At                 time.Time           `json:"at"`
+}
+
+type Event struct {
+	ID        int64     `json:"id"`
+	BoardID   int64     `json:"board_id"`
+	ItemID    int64     `json:"item_id"`
+	Revision  int64     `json:"revision"`
+	Operation string    `json:"operation"`
+	At        time.Time `json:"at"`
+}
+
+type EventPage struct {
+	Events     []Event `json:"events"`
+	Cursor     string  `json:"cursor"`
+	More       bool    `json:"more"`
+	Resnapshot bool    `json:"resnapshot"`
+}
+
+type ReceiptRef struct {
+	ActionID    string `json:"action_id"`
+	Action      string `json:"action"`
+	PrincipalID string `json:"principal_id"`
+	ItemID      int64  `json:"item_id"`
+	Result      string `json:"result"`
+}
+
+type Notice struct {
+	ID       int64        `json:"id"`
+	BoardID  int64        `json:"board_id"`
+	Summary  string       `json:"summary"`
+	Feedback []ReceiptRef `json:"feedback"`
+	At       time.Time    `json:"at"`
+}
