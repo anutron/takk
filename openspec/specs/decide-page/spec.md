@@ -3,42 +3,151 @@
 ## Purpose
 
 Define the browser review session and how people inspect items, draft responses and recover interrupted submissions.
-
 ## Requirements
-
 ### Requirement: Scoped human review
 
-The service SHALL serve `/decide` independently of agent clients. A short-lived, single-use launch ticket SHALL exchange for a same-origin, expiring board-scoped session. The page SHALL remove the ticket fragment before exchange. Protected responses SHALL be non-cacheable, and cookie-authenticated mutations SHALL require Origin and CSRF checks.
+The service SHALL serve a data-free `/decide` shell independently of agent clients. The page SHALL remove the fragment from the address bar and history before its first network request for board data and exchange a short-lived, single-use ticket for a same-origin, expiring board-scoped session. Session credentials SHALL stay in the service's HTTP-only cookie. Protected responses SHALL be non-cacheable, and cookie-authenticated mutations SHALL require Origin and CSRF checks. Board and item URL selection SHALL grant no access. On expiration or revocation the page SHALL keep written drafts recoverable and explain how to reopen a review session. It SHALL make requests only to its own origin.
 
 #### Scenario: A ticket is replayed
 
-- **WHEN** A valid launch ticket has already been exchanged
-- **THEN** A second exchange cannot create a session
+- **WHEN** a valid launch ticket has already been exchanged
+- **THEN** a second exchange cannot create a session
 
 #### Scenario: Access is revoked mid-session
 
-- **WHEN** A human tries to read or answer after the board grant has been removed
-- **THEN** The service denies access even if the browser session is still live
+- **WHEN** the human tries to read or answer after a board grant has been removed
+- **THEN** the service denies access even if the browser session is still live and the page preserves written feedback for recovery
+
+#### Scenario: Open the shell
+
+- **WHEN** a client visits the page with a launch ticket
+- **THEN** the ticket is removed before exchange and the page makes no third-party requests
+
+#### Scenario: A host launcher reuses the open page
+
+- **WHEN** a host replaces the open page's fragment with a fresh ticket and board or item focus
+- **THEN** the page removes the fragment, waits for in-flight mutations before exchanging the ticket and applies the authorized focus while preserving drafts
+- **AND** an unavailable session or blocked close offers the host return link when configured
 
 ### Requirement: Kind-driven review controls
 
-The page SHALL group and display accessible items from their pinned kind definitions and provide controls allowed for the human principal, including supported answers, comments and annotations. It SHALL render unsupported optional hints as labeled field values and display user text and permitted links safely. It MUST NOT execute command fields.
+The page SHALL display authorized fields and response actions using each item's pinned kind definition. Presets SHALL use dedicated cards. Structured decisions SHALL show selectable options, summaries, upsides, downsides, recommendations and an alternate choice with any configured required note. Free-text decisions SHALL require a note. Taking recommendations SHALL affect only eligible undecided cards on the selected board. FYIs SHALL offer Comment, Dismiss and Comment and dismiss where permitted. A non-whitespace FYI comment SHALL queue Comment and clearing the text SHALL remove the implicit comment when there are no saved annotations. Actions and todos SHALL show applicable blocking, trigger and work state metadata and their permitted comment and work controls. A todo start SHALL leave the item open.
+
+Custom kinds SHALL render labeled fields and authorized transitions, including a generic fallback for unsupported optional display hints. The page SHALL render user text as text nodes, supporting paragraphs, lists, bold, inline code and safe links. Command and trigger fields SHALL stay descriptive. HTTP(S) references SHALL exclude surrounding punctuation and SHALL remain plain text inside code spans. Copy path SHALL be available for renderable local paths and preserve the literal path.
 
 #### Scenario: Reviewing a caller-defined kind
 
-- **WHEN** A custom kind defines fields, an answer transition and an unsupported optional display hint
-- **THEN** The page displays the fields with a generic fallback and offers the authorized answer control
+- **WHEN** a custom kind defines fields, an answer transition and an unsupported optional display hint
+- **THEN** the page displays the fields with a generic fallback and offers the authorized answer control
+
+#### Scenario: Hostile board text
+
+- **WHEN** a subject, body, option or note contains HTML or a link with an unsafe scheme
+- **THEN** the text is displayed literally, without executing markup or navigating to the scheme
+
+#### Scenario: Start a todo with trigger metadata
+
+- **WHEN** a human queues and submits an authorized start with trigger information
+- **THEN** the item stays open, retains its trigger and displays its started state
 
 ### Requirement: Recoverable review
 
-The page SHALL show current counts and distinguish open, deferred and historical items. It SHALL preserve drafts during transport errors and retain action IDs for uncertain submissions. For a partial batch it SHALL show individual outcomes and retain failed input for correction or retry.
+The page SHALL show current counts and distinguish open, deferred and historical items. It SHALL preserve drafts during transport errors and retain action IDs and immutable payloads, including annotations, for uncertain submissions. Both Submit buttons SHALL use the same queue and retry payloads. Submit SHALL freeze only queued actions across boards and tabs, request batches per owning board with expected revisions, and prevent duplicate concurrent submissions. For a partial batch the page SHALL show a sent and needs-attention count, mark affected cards and board and tab navigation, and retain failed input. Definitive revision conflicts SHALL clear the stale pending response, show current content and retain written feedback. Definitively closed items with undelivered written feedback SHALL remain copyable and SHALL NOT count as confirmation. Confirmed actions SHALL clear from the queue and SHALL NOT be resent. Accepted non-closing actions SHALL keep items open.
 
 #### Scenario: A batch partially succeeds
 
-- **WHEN** One answer commits and another conflicts because the item changed
-- **THEN** The page records the successful outcome and preserves the conflicting answer draft for review
+- **WHEN** one answer commits and another conflicts because the item changed
+- **THEN** the page records the successful outcome and preserves the conflicting answer draft for review
 
 #### Scenario: The connection drops after save
 
-- **WHEN** The browser receives no response to a batch it sent
-- **THEN** It can retry the frozen submission with the same action IDs and recover the original receipts
+- **WHEN** the browser receives no response to a batch it sent
+- **THEN** it can retry the frozen submission with the same action IDs after a reload and recover the original receipts
+
+#### Scenario: Submit and close
+
+- **WHEN** every action in a Submit & close round is confirmed
+- **THEN** the browser attempts to close and displays a sent confirmation if closing is unavailable
+
+### Requirement: Board rail and tabs
+
+The page SHALL present a desktop board rail and one selected board, and expose the same authorized board navigation in a phone drawer. The rail SHALL show aligned, accessible decision, FYI, action and todo counts and board-local attention indicators. Boards with unresolved items, including deferred items, and the selected board SHALL be visible. When supplied, generic parent and sort metadata SHALL preserve the source rail order and nesting, with empty ancestors appearing as headings. The page SHALL honor an authorized board and item focus, default to the first board with non-deferred open items, then fall back to one with deferred items. A focused item SHALL open its tab and receive a visible focus cue. Empty boards SHALL have an empty state. A separate whole-page empty state SHALL be shown when there is no board to select. Preset tabs SHALL remain available at zero counts. When custom items exist, their controls SHALL remain reachable. Switching boards or tabs SHALL preserve drafts and queue state. Decisions SHALL appear in ID order, with blocking actions ahead of other actions.
+
+#### Scenario: Selected board becomes empty
+
+- **WHEN** the selected board loses its last unresolved item
+- **THEN** the board stays selected and visible in the rail with zero counts
+
+#### Scenario: Focus an FYI
+
+- **WHEN** a launch identifies an authorized open FYI
+- **THEN** its board and FYIs tab are selected and the item is highlighted
+
+### Requirement: Queue controls and confirmation
+
+The page SHALL expose Review queued, Copy responses, Submit and Submit & close when applicable. Review queued SHALL show only queued responses, grouped by board, with one status line per item and controls to revisit or remove queued responses. All required notes across boards and tabs SHALL be valid before submission. Submit SHALL stay on the selected board and tab, refresh counts and show a compact confirmation when open cards remain. The confirmation SHALL disappear on navigation or further edits. Queue counts SHALL subtract only valid pending closures from the visible open snapshot.
+
+#### Scenario: Required note in another tab
+
+- **WHEN** an answer needs a note and the human switches tabs before supplying it
+- **THEN** the answer remains in review and both Submit controls stay disabled until corrected or cleared
+
+### Requirement: Live updates and draft preservation
+
+The page SHALL consume authenticated invalidations through the versioned events API and refresh the relevant snapshots on external changes. Refreshes SHALL preserve selected board and tab, scroll, active card, focused editor and typed text wherever the corresponding target remains valid. Stale drafts SHALL require reconfirmation against the new revision. Removed or revoked items SHALL retain written notes and annotations in a copyable recovery disclosure. Interrupted event requests SHALL resume without duplicating actions. Clipboard rejection SHALL offer selectable copy text.
+
+#### Scenario: An item arrives while the human writes a note
+
+- **WHEN** the agent posts another item while an editor is focused
+- **THEN** the new item and counts appear and the typed text, editor focus and selection are preserved
+
+### Requirement: Text annotations
+
+The page SHALL allow highlights, deletion suggestions and comments on eligible text in preset cards through a selection toolbar and keyboard path. Desktop SHALL expose an annotation sidebar and phone SHALL expose an annotation sheet. Eligible range text SHALL use the canonical rendered projection shared with the server, preserve UTF-16 offsets and contextual quote text, and respect server byte and count limits. Overlapping marks SHALL retain each annotation and removing one SHALL preserve the others. Copy and dismissal SHALL leave the source unchanged. Saved annotations SHALL queue feedback and satisfy comment content, and a saved annotation with a selected FYI dismiss SHALL queue Comment and dismiss. Typing an unsaved annotation SHALL leave the response queue unchanged. Notes required by an answer SHALL still be required.
+
+#### Scenario: Deletion suggestion on a decision
+
+- **WHEN** the human saves a deletion suggestion and submits without an answer
+- **THEN** the original text persists, the decision remains open and the annotation appears in the accepted feedback
+
+#### Scenario: Edit or remove during recovery
+
+- **WHEN** the browser is reconciling an uncertain response that included an annotation
+- **THEN** the annotation stays immutable until that exact payload has a definitive outcome
+
+### Requirement: Card hand-off and shortcuts
+
+The page SHALL offer a shortcut sheet and the reference board, tab and card keyboard navigation, including J and K for card movement, number keys for available response controls, and Enter to reopen a receipt. Editors SHALL receive ordinary text input. A completed queued decision answer, FYI dismissal, action completion or todo completion SHALL mark the chosen control, fold the card into an undoable receipt and hand off focus to the next unanswered card with a kind and position cue. A sticky progress control SHALL expose previous and next controls and status dots. Waiting cards SHALL be visually subdued and activatable. Comments and todo starts SHALL keep the item open. Repeated input and live re-rendering during a completion animation SHALL preserve the first response and focus hand-off. Reduced motion SHALL use opacity feedback without card movement.
+
+#### Scenario: Navigate to a receipt
+
+- **WHEN** the human uses K, the previous arrow or a progress dot to select a folded receipt
+- **THEN** the receipt receives focus and can reopen with Enter
+
+#### Scenario: Complete a card by touch
+
+- **WHEN** a phone reader dismisses an FYI or marks an action or todo done
+- **THEN** its receipt folds with Undo and the next unanswered card receives focus and its arrival cue
+
+### Requirement: Phone review controls
+
+At widths through 600 CSS pixels the page SHALL keep its footer outside the board scrollport. The footer SHALL show a full-width Submit (N) action alongside the overflow button when responses are queued. The overflow sheet SHALL contain the other applicable queue actions and the deferred toggle when available. With an empty queue the footer SHALL show Nothing queued and SHALL offer overflow while an applicable action remains, including Hide deferred after the last deferred item is restored. Opening the sheet SHALL move focus inside, and backdrop, Escape and selecting an action SHALL close it and restore focus when the overflow button is available. At 360 and 390 CSS pixels the four preset labels and two-digit counts SHALL fit without clipping or horizontal scrolling when viewing those presets. Zero visual badges SHALL be hidden on phone and their accessible counts retained.
+
+#### Scenario: Show deferred with an empty queue
+
+- **WHEN** the phone reader opens overflow with two deferred items on the selected board and nothing queued
+- **THEN** Show deferred (2) reveals the items and closes the sheet, and Hide deferred reverses the filter
+
+#### Scenario: Tap the last option
+
+- **WHEN** the phone reader scrolls the last response control into view and taps it with the submit bar visible
+- **THEN** the response queues and the fixed footer does not intercept the tap
+
+### Requirement: Aurora and readable status
+
+The page SHALL use the reference dark Aurora palette regardless of browser appearance preference, with frost-effect surfaces, pill tabs, a gradient heading and live remaining and queued counters. The focused card SHALL use the violet-to-cyan border, and reduced motion SHALL stop the ambient and border animations. Recommended options SHALL show the blue border, reason and Recommended pill. The Blocking pill SHALL use an opaque foreground with at least 4.5:1 contrast against its warning background at desktop and phone widths.
+
+#### Scenario: View a blocking action
+
+- **WHEN** a reader opens a blocking card in Aurora at phone or desktop width
+- **THEN** the Blocking label meets the contrast threshold in the current appearance

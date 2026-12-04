@@ -6,14 +6,16 @@ import (
 	"net"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/anutron/takk/internal/board"
+	"github.com/anutron/takk/internal/brand"
 )
 
 const sessionCookie = "board_review"
 
-//go:embed static/decide.html static/app.js static/markup.js static/style.css
+//go:embed static/*
 var decideAssets embed.FS
 
 func mountDecide(mux *http.ServeMux) {
@@ -21,11 +23,18 @@ func mountDecide(mux *http.ServeMux) {
 		{"/decide", "static/decide.html", "text/html; charset=utf-8"},
 		{"/decide/app.js", "static/app.js", "text/javascript; charset=utf-8"},
 		{"/decide/markup.js", "static/markup.js", "text/javascript; charset=utf-8"},
+		{"/decide/transport.js", "static/transport.js", "text/javascript; charset=utf-8"},
 		{"/decide/style.css", "static/style.css", "text/css; charset=utf-8"},
+		{"/decide/local-paths.js", "static/local-paths.js", "text/javascript; charset=utf-8"},
+		{"/decide/local-paths.css", "static/local-paths.css", "text/css; charset=utf-8"},
 	} {
 		data, err := decideAssets.ReadFile(asset.file)
 		if err != nil {
 			panic(err)
+		}
+		if asset.path == "/decide" {
+			mark := strings.ToUpper(brand.Name[:1])
+			data = []byte(strings.NewReplacer("{{brandMark}}", mark, "{{brandName}}", mark+brand.Name[1:]).Replace(string(data)))
 		}
 		mux.HandleFunc("GET "+asset.path, func(w http.ResponseWriter, r *http.Request) {
 			noStore(w)
