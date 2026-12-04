@@ -4,57 +4,82 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/url"
+	"strings"
 	"time"
 
 	"github.com/argus-foundry/takk/internal/brand"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// Proxy forwards stdio requests to a running local daemon. The daemon remains
-// the source of tool schemas, authorization and persisted state.
-func Proxy(ctx context.Context, origin, secret string, transport sdk.Transport) error {
-	address, err := url.Parse(origin)
-	if err != nil || address.User != nil || address.Path != "" || address.RawQuery != "" || address.Fragment != "" ||
-		!(address.Hostname() == "127.0.0.1" && address.Port() != "" && (address.Scheme == "http" || address.Scheme == "https") ||
-			address.Host == brand.DomainHost && address.Scheme == "https") {
-		return errors.New("MCP daemon must use an approved local origin")
-	}
-	client := sdk.NewClient(&sdk.Implementation{Name: "stdio-proxy"}, nil)
-	upstream, err := client.Connect(ctx, &sdk.StreamableClientTransport{
-		Endpoint:             address.JoinPath("/mcp").String(),
-		DisableStandaloneSSE: true,
-		HTTPClient: &http.Client{
-			Transport:     bearerTransport{next: http.DefaultTransport, secret: secret},
-			Timeout:       40 * time.Second,
-			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-		},
-	}, nil)
-	if err != nil {
-		return fmt.Errorf("connect to MCP daemon: %w", err)
-	}
-	defer upstream.Close()
+var ErrServerUnavailable = SetupError(strings.ToUpper(brand.Name[:1]) + brand.Name[1:] + " server not running")
 
-	server := sdk.NewServer(upstream.InitializeResult().ServerInfo, nil)
-	for tool, err := range upstream.Tools(ctx, nil) {
+func SetupError(reason string) error {
+	return fmt.Errorf("%s, run ./start.sh or /%s:quickstart", reason, brand.Name)
+}
+
+// Proxy exposes tool discovery independently of daemon availability. Each
+// call can connect with the current configuration and credential.
+func Proxy(ctx context.Context, connection func(context.Context) (origin, secret string, err error), transport sdk.Transport) error {
+	dialer := &net.Dialer{Timeout: 2 * time.Second}
+	httpTransport := &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		_, port, err := net.SplitHostPort(address)
 		if err != nil {
-			return fmt.Errorf("discover MCP daemon tools: %w", err)
+			return nil, err
 		}
-		server.AddTool(tool, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
-			result, err := upstream.CallTool(ctx, &sdk.CallToolParams{Name: req.Params.Name, Arguments: req.Params.Arguments})
-			if err != nil {
-				result = &sdk.CallToolResult{}
-				result.SetError(fmt.Errorf("call MCP daemon: %w", err))
+		return dialer.DialContext(ctx, network, net.JoinHostPort("127.0.0.1", port))
+	}}
+	defer httpTransport.CloseIdleConnections()
+	server := newToolServer(nil, func(ctx context.Context, req *sdk.CallToolRequest) (*sdk.CallToolResult, error) {
+		origin, secret, err := connection(ctx)
+		if err == nil {
+			var result *sdk.CallToolResult
+			result, err = forwardCall(ctx, httpTransport, origin, secret, req.Params)
+			if err == nil {
+				return result, nil
 			}
-			return result, nil
-		})
-	}
-	err = server.Run(ctx, transport)
+		}
+		result := &sdk.CallToolResult{}
+		result.SetError(err)
+		return result, nil
+	})
+	err := server.Run(ctx, transport)
 	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
 		return nil
 	}
 	return err
+}
+
+func forwardCall(ctx context.Context, transport http.RoundTripper, origin, secret string, params *sdk.CallToolParamsRaw) (*sdk.CallToolResult, error) {
+	address, err := url.Parse(origin)
+	if err != nil || address.User != nil || address.Path != "" || address.RawQuery != "" || address.Fragment != "" ||
+		!(address.Hostname() == "127.0.0.1" && address.Port() != "" && (address.Scheme == "http" || address.Scheme == "https") ||
+			address.Host == brand.DomainHost && address.Scheme == "https") {
+		return nil, SetupError("MCP daemon must use an approved local origin")
+	}
+	client := sdk.NewClient(&sdk.Implementation{Name: "stdio-proxy"}, nil)
+	connectCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	upstream, err := client.Connect(connectCtx, &sdk.StreamableClientTransport{
+		Endpoint:             address.JoinPath("/mcp").String(),
+		DisableStandaloneSSE: true,
+		HTTPClient: &http.Client{
+			Transport:     bearerTransport{next: localDaemonTransport{transport}, secret: secret},
+			Timeout:       40 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
+	}, nil)
+	cancel()
+	if err != nil {
+		if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, ErrServerUnavailable) {
+			return nil, ErrServerUnavailable
+		}
+		return nil, err
+	}
+	defer upstream.Close()
+
+	return upstream.CallTool(ctx, &sdk.CallToolParams{Name: params.Name, Arguments: params.Arguments})
 }
 
 type bearerTransport struct {
@@ -66,4 +91,26 @@ func (t bearerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	req = req.Clone(req.Context())
 	req.Header.Set("Authorization", "Bearer "+t.secret)
 	return t.next.RoundTrip(req)
+}
+
+type localDaemonTransport struct{ http.RoundTripper }
+
+func (t localDaemonTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	res, err := t.RoundTripper.RoundTrip(req)
+	var op *net.OpError
+	if errors.As(err, &op) && op.Op == "dial" {
+		return nil, ErrServerUnavailable
+	}
+	if err != nil {
+		return nil, err
+	}
+	switch res.StatusCode {
+	case http.StatusUnauthorized, http.StatusForbidden:
+		res.Body.Close()
+		return nil, SetupError("Board credential rejected")
+	case http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+		res.Body.Close()
+		return nil, ErrServerUnavailable
+	}
+	return res, nil
 }

@@ -27,6 +27,7 @@ import (
 
 const localCredentialDir = "local"
 const reviewerFile = "reviewer.token"
+const cliPathFile = "cli-path"
 
 var localReviewer = board.Principal{
 	ID: "local-quickstart-reviewer", Role: board.Human, Grants: board.GrantRead | board.GrantRespond,
@@ -101,6 +102,9 @@ func quickstartCommand(ctx context.Context, args []string, in *os.File, out, err
 	if err != nil {
 		return err
 	}
+	if err := recordCLIPath(cfg, executable); err != nil {
+		return fmt.Errorf("record CLI path: %w", err)
+	}
 	if agent != nil && *offerService {
 		installed, _, err := agentInstallation(agent)
 		if err != nil {
@@ -137,6 +141,15 @@ func quickstartCommand(ctx context.Context, args []string, in *os.File, out, err
 	fmt.Fprintf(out, "  Logs: %s\n", filepath.Join(cfg.DataDir, serverLogFile))
 	fmt.Fprintf(out, "  Codex setup: %s\n", filepath.Join(checkout, "docs", "codex.md"))
 	return nil
+}
+
+func recordCLIPath(cfg config.Config, executable string) error {
+	root, err := os.OpenRoot(cfg.DataDir)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	return writePrivateFile(root, cliPathFile, ".cli-path-"+strconv.Itoa(os.Getpid()), executable+"\n")
 }
 
 type quickstartSetup struct {
@@ -367,7 +380,7 @@ func offerClaude(ctx context.Context, cfg config.Config, checkout, binDir string
 		}
 		fmt.Fprintln(out, "Claude Code plugin installed.")
 	}
-	fmt.Fprintf(out, "Launch Claude Code from this project:\n  %s\n", launch)
+	fmt.Fprintln(out, "The installed plugin is available in any project.")
 	if installed {
 		fmt.Fprintf(out, "  Uninstall (user scope): %s\n", uninstall)
 	}

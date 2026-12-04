@@ -85,6 +85,11 @@ The credential is found in this order, by both `takk mcp` and the mod:
 3. The project file that `takk init` wrote under the data directory
    (`TAKK_DATA_DIR`, otherwise the user config directory plus `takk`).
 
+After quickstart, the first MCP tool call in a new directory registers the
+project automatically. The mod picks up the credential on its next poll.
+If the server is stopped, MCP tools stay visible and work on the next call
+after you start it.
+
 Keep tokens out of tracked files. `takk init` never prints the secret and
 writes only under the data directory.
 

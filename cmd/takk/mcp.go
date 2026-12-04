@@ -2,6 +2,8 @@ package main
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"os"
 
@@ -18,18 +20,68 @@ func init() {
 	})
 }
 
-func runMCP(ctx context.Context, cfg config.Config) error {
+func runMCP(ctx context.Context) error {
+	return mcp.Proxy(ctx, mcpConnection, &sdk.StdioTransport{})
+}
+
+func mcpConnection(ctx context.Context) (string, string, error) {
+	cfg, err := config.Load()
+	if err != nil {
+		return "", "", mcp.SetupError(err.Error())
+	}
 	cwd, err := os.Getwd()
 	if err != nil {
-		return err
-	}
-	secret, err := resolveToken(cfg, os.Getenv, cwd)
-	if err != nil {
-		return err
+		return "", "", err
 	}
 	origin := "http://" + cfg.Address()
-	if cfg.UsesDomain() || cfg.TLSCertFile != "" {
+	if cfg.TLSCertFile != "" {
+		origin = "https://" + cfg.Address()
+	}
+	secret, err := resolveToken(cfg, os.Getenv, cwd)
+	if errors.Is(err, errProjectCredentialMissing) {
+		secret, err = bootstrapMCPCredential(ctx, cfg, origin, mcpProjectName(cwd))
+	} else if err != nil {
+		err = mcp.SetupError(err.Error())
+	}
+	if err != nil {
+		return "", "", err
+	}
+	if cfg.UsesDomain() {
 		origin = cfg.ReviewOrigin()
 	}
-	return mcp.Proxy(ctx, origin, secret, &sdk.StdioTransport{})
+	return origin, secret, nil
+}
+
+func bootstrapMCPCredential(ctx context.Context, cfg config.Config, origin, project string) (string, error) {
+	// Only register against the database of a running, managed loopback daemon.
+	record, err := readServer(cfg.DataDir)
+	if err != nil || record.Origin != origin || record.Config != configDigest(cfg) ||
+		record.request(ctx, http.MethodGet, "/healthz") != nil {
+		return "", mcp.ErrServerUnavailable
+	}
+	if _, err := os.Stat(cfg.DatabasePath()); err != nil {
+		return "", mcp.SetupError("Could not find the local board database")
+	}
+	service, closeDB, err := openBoardService(ctx, cfg)
+	if err != nil {
+		return "", mcp.SetupError("Could not open the local board database")
+	}
+	defer closeDB()
+	reviewer, err := localReviewerToken(cfg)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", mcp.SetupError("Could not read the local reviewer credential")
+	}
+	principal := projectPrincipal("agent-"+project, project, "default")
+	prepareReview := func(secret string) error {
+		if reviewer == "" {
+			return nil
+		}
+		_, err := service.PrepareLocalReview(ctx, board.Bearer(secret), board.Bearer(reviewer))
+		return err
+	}
+	secret, _, err := registerFileCredential(ctx, cfg, service, "tokens", project+".token", principal, true, prepareReview)
+	if err != nil {
+		return "", mcp.SetupError(fmt.Sprintf("Could not register the project credential: %v", err))
+	}
+	return secret, nil
 }

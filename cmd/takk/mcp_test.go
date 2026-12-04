@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -10,11 +11,13 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/argus-foundry/takk/internal/board"
 	"github.com/argus-foundry/takk/internal/brand"
+	"github.com/argus-foundry/takk/internal/config"
 	"github.com/argus-foundry/takk/internal/store"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -84,4 +87,114 @@ func TestMCPCommandProcess(t *testing.T) {
 		os.Exit(1)
 	}
 	os.Exit(0)
+}
+
+func TestMCPCommandFromUninitializedProject(t *testing.T) {
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
+	prefix := brand.EnvPrefix()
+	for _, name := range []string{"DATA_DIR", "CONFIG", "TOKEN", "TOKEN_FILE", "PORT", "LISTEN_ADDRESS"} {
+		t.Setenv(prefix+name, "")
+	}
+	t.Setenv("TEST_MCP_COMMAND", "1")
+	project := filepath.Join(t.TempDir(), "new-project")
+	if err := os.Mkdir(project, 0700); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	server := httptest.NewUnstartedServer(mux)
+	defer server.Close()
+	cfg.Port = server.Listener.Addr().(*net.TCPAddr).Port
+	service, closeDB, err := openBoardService(ctx, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeDB()
+	if _, err := ensureLocalConfig(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := fileCredential(ctx, cfg, service, "tokens", brand.Name+".token",
+		projectPrincipal("agent-"+brand.Name, brand.Name, "default"), true); err != nil {
+		t.Fatal(err)
+	}
+	reviewer, _, err := fileCredential(ctx, cfg, service, localCredentialDir, reviewerFile, localReviewer, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestMCPCommandProcess$")
+	cmd.Dir = project
+	client := sdk.NewClient(&sdk.Implementation{Name: "test"}, nil)
+	session, err := client.Connect(ctx, &sdk.CommandTransport{Command: cmd}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer session.Close()
+	tools, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tools.Tools) != 11 {
+		t.Fatalf("offline tool count = %d, want 11", len(tools.Tools))
+	}
+	post := &sdk.CallToolParams{Name: "board_post", Arguments: map[string]any{
+		"kind": "fyi", "subject": "First post", "body": "Sent by an uninitialized project.",
+	}}
+	result, err := session.CallTool(ctx, post)
+	if err != nil || !result.IsError || len(result.Content) != 1 ||
+		!strings.Contains(fmt.Sprint(result.Content[0]), "server not running, run ./start.sh or /"+brand.Name+":quickstart") {
+		t.Fatalf("offline post: %v, %+v", err, result)
+	}
+	path := tokenFilePath(cfg, "new-project")
+	if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("offline call wrote a credential: %v", err)
+	}
+
+	record, err := registerServer(cfg, "http://"+cfg.Address())
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(instanceHeader, record.instance())
+		w.WriteHeader(http.StatusNoContent)
+	})
+	for _, mount := range mounts {
+		if err := mount(mux, service); err != nil {
+			t.Fatal(err)
+		}
+	}
+	server.Start()
+	result, err = session.CallTool(ctx, post)
+	if err != nil || result.IsError {
+		t.Fatalf("online post: %v, %+v", err, result)
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0600 {
+		t.Fatalf("credential mode = %o", info.Mode().Perm())
+	}
+	secret, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := service.ResolveBoard(ctx, board.Bearer(strings.TrimSpace(string(secret))), 0)
+	if err != nil || resolved.Name != "new-project" {
+		t.Fatalf("project board: %+v, %v", resolved, err)
+	}
+	snapshot, err := service.List(ctx, board.Bearer(reviewer), resolved.ID, board.ListFilter{})
+	if err != nil || len(snapshot.Items) != 1 || snapshot.Items[0].Subject != "First post" {
+		t.Fatalf("reviewer snapshot: %+v, %v", snapshot, err)
+	}
+	files, err := os.ReadDir(project)
+	if err != nil || len(files) != 0 {
+		t.Fatalf("project files: %v, %v", files, err)
+	}
 }

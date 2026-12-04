@@ -92,8 +92,7 @@ func TestPluginNamesFollowBrand(t *testing.T) {
 		t.Errorf("missing environment lookups: %v", want)
 	}
 	if !bytes.Contains(connect, []byte("${root}/"+brand.Name)) ||
-		!bytes.Contains(register, []byte("['"+brand.Name+"', 'serve']")) ||
-		!bytes.Contains(register, []byte("Run "+brand.Name+" init")) {
+		!bytes.Contains(register, []byte("['"+brand.Name+"', 'serve']")) {
 		t.Fatal("the plugin's paths or commands do not match the brand")
 	}
 	atoms := regexp.MustCompile(`atom\(\{ plugin: '([^']+)'`).FindAllSubmatch(register, -1)

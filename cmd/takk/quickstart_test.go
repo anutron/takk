@@ -64,6 +64,46 @@ esac
 	}
 }
 
+func TestInstalledPluginFindsCheckoutCLI(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("HOME", dir)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
+	t.Setenv(brand.EnvPrefix()+"DATA_DIR", "")
+	t.Setenv("PATH", "/usr/bin:/bin")
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(cfg.DataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	binDir := filepath.Join(dir, "checkout with spaces", "bin")
+	if err := os.MkdirAll(binDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(binDir, brand.Name)
+	if err := os.WriteFile(binary, []byte("#!/bin/sh\nprintf '%s\\n' \"$1\" \"$PWD\"\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cfg.DataDir, "cli-path"), []byte(binary+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	launcher, err := filepath.Abs(filepath.Join(pluginDir, "scripts/board-cli.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.CommandContext(t.Context(), launcher, "mcp")
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd.Dir = project
+	out, err := cmd.CombinedOutput()
+	if err != nil || string(out) != "mcp\n"+project+"\n" {
+		t.Fatalf("launch from uninitialized project: %s (%v)", out, err)
+	}
+}
+
 func TestOfferClaude(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)

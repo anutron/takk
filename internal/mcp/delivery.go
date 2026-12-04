@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/argus-foundry/takk/internal/board"
-	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Keep waits below the 60-second default client deadlines.
@@ -39,7 +38,7 @@ type receiptInput struct {
 	PrincipalID string `json:"principal_id,omitempty" jsonschema:"Principal id from the notice feedback reference. Defaults to the caller."`
 }
 
-func addDeliveryTools(server *sdk.Server, service *board.Service) {
+func addDeliveryTools(server toolServer, service *board.Service) {
 	addTool(server, "board_answers", "Pull pending human answers and feedback, plus board event updates. Save the event cursor for the next poll. "+
 		"If more is true, continue from the returned cursor. If resnapshot is true, use board_list for a fresh snapshot and cursor. "+
 		"A comment can leave the item open. Read board_receipt for full notes and annotations, then acknowledge each handled notice with board_acknowledge.",
