@@ -182,6 +182,7 @@ export const register: Register = on => {
     return (
       <Box flexDirection="column">
         <Text bold>{pane.view}</Text>
+        <Text>Decide at {pane.snapshot.boardUrl}</Text>
         {entries.map(item => (
           <Text key={String(item.id)} wrap="truncate-end">#{item.id} {displayText(labels.get(`${item.kind}/${item.kind_version}`) ?? item.kind)} · {displayText(item.subject)}</Text>
         ))}

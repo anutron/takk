@@ -5,6 +5,7 @@ import (
 	"embed"
 	"net"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -14,13 +15,16 @@ import (
 )
 
 const sessionCookie = "board_review"
+const decidePath = "/decide"
 
 //go:embed static/*
 var decideAssets embed.FS
 
 func mountDecide(mux *http.ServeMux) {
+	mux.HandleFunc("GET /{$}", redirectToDecide)
+	mux.HandleFunc("GET "+decidePath+"/{$}", redirectToDecide)
 	for _, asset := range []struct{ path, file, contentType string }{
-		{"/decide", "static/decide.html", "text/html; charset=utf-8"},
+		{decidePath, "static/decide.html", "text/html; charset=utf-8"},
 		{"/decide/app.js", "static/app.js", "text/javascript; charset=utf-8"},
 		{"/decide/markup.js", "static/markup.js", "text/javascript; charset=utf-8"},
 		{"/decide/transport.js", "static/transport.js", "text/javascript; charset=utf-8"},
@@ -32,7 +36,7 @@ func mountDecide(mux *http.ServeMux) {
 		if err != nil {
 			panic(err)
 		}
-		if asset.path == "/decide" {
+		if asset.path == decidePath {
 			mark := strings.ToUpper(brand.Name[:1])
 			data = []byte(strings.NewReplacer("{{brandMark}}", mark, "{{brandName}}", mark+brand.Name[1:]).Replace(string(data)))
 		}
@@ -47,6 +51,14 @@ func mountDecide(mux *http.ServeMux) {
 			}
 		})
 	}
+}
+
+func redirectToDecide(w http.ResponseWriter, r *http.Request) {
+	target := url.URL{Path: decidePath, RawQuery: r.URL.RawQuery, ForceQuery: r.URL.ForceQuery}
+	noStore(w)
+	w.Header().Set("Referrer-Policy", "no-referrer")
+	w.Header().Set("Location", target.String())
+	w.WriteHeader(http.StatusFound)
 }
 
 func (s server) humanTicket(r request) {

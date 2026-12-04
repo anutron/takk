@@ -25,7 +25,7 @@ The system SHALL present address, default board routing (project, session, named
 
 ### Requirement: Local and proxied origins
 
-The address decision SHALL offer only Lazy localhost (`http://takk.localhost:7337`) and Sexy domain (`https://takk.board`). Choosing the domain SHALL write the listener port to the user-owned puma-dev mapping and post one todo for each missing prerequisite. Each todo SHALL show its exact command on its own copyable line. The system SHALL poll each prerequisite independently and automatically resolve its todo when the check passes. The next preference card SHALL appear while the address setup is pending. The server SHALL never execute sudo or edit system resolvers or launch agents. A static note SHALL warn if the ending appears on the IANA root list. After all prerequisite checks pass and the HTTPS health endpoint confirms the current listener, the system SHALL post an FYI announcing `https://takk.board` and activate the preferred address for links and the plugin. Browser origin and cookie checks SHALL continue to support the loopback address and both local hostnames.
+The address decision SHALL offer only Lazy localhost (`http://takk.localhost:7337`) and Sexy domain (`https://takk.board`). Choosing the domain SHALL write the listener port to the user-owned puma-dev mapping and post one todo for each missing prerequisite. Each todo SHALL show its exact command on its own copyable line. The system SHALL poll each prerequisite independently and automatically resolve its todo when the check passes. The next preference card SHALL appear while the address setup is pending. The server SHALL never execute sudo or edit system resolvers or launch agents. A static note SHALL warn if the ending appears on the IANA root list. After all prerequisite checks pass and the HTTPS health endpoint confirms the current listener, the system SHALL post an FYI linking to `https://takk.board` and activate the preferred address for links and the plugin. The plugin's board pane SHALL show its configured origin as a browser entry address. Browser origin and cookie checks SHALL continue to support the loopback address and both local hostnames.
 
 #### Scenario: Only missing steps become todos
 
@@ -48,7 +48,7 @@ The address decision SHALL offer only Lazy localhost (`http://takk.localhost:733
 #### Scenario: HTTPS activation waits for local setup
 
 - **WHEN** all prerequisite checks have passed, including when there were no todos to post, and the HTTPS health check confirms the current listener
-- **THEN** a short FYI announces the new address and links and the plugin prefer it.
+- **THEN** a short FYI links to the new address, and fresh review links and the plugin's board pane use it.
 
 ### Requirement: Confirm the first agent post
 

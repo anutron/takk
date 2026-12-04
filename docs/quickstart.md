@@ -16,11 +16,12 @@ after login?** card to install a per-user launchd service. The board
 reconnects as launchd takes over. In a terminal, `takk service install`
 installs the same service.
 
-If you choose **Sexy domain**, follow the action card’s puma-dev commands on
-macOS. Decide checks the HTTPS address and closes the action once the service
-responds there. Fresh review links then use the HTTPS address. Follow the
-last card’s example prompt to make your first post. If Claude was open before
-setup, use `/reload-plugins` or reopen it in the same project.
+If you choose **Sexy domain**, follow the setup cards’ puma-dev commands on
+macOS. When the HTTPS address is ready, the completion FYI links to
+[https://takk.board](https://takk.board). It opens Decide, and fresh review
+links also use that address. Follow the last card’s example prompt to make
+your first post. If Claude was open before setup, use `/reload-plugins` or
+reopen it in the same project.
 
 ## From a checkout
 
@@ -30,9 +31,11 @@ On macOS or Linux with Go installed, run the same setup from the checkout.
 ./quickstart.sh
 ```
 
-The default browser address is `http://takk.localhost:7337`. On macOS, the
-script offers to register a LaunchAgent that starts the server at login and
-keeps it running. The prompt defaults to No. `--yes` accepts setup defaults
+The default browser address is [http://takk.localhost:7337](http://takk.localhost:7337).
+It opens Decide. If your browser needs a new review session, rerun quickstart
+to get a one-use link. On macOS, the script offers to register a LaunchAgent
+that starts the server at login and keeps it running. The prompt defaults to
+No. `--yes` accepts setup defaults
 and `--no` skips the offer. Setup skips the prompt when standard input has
 no terminal. On Linux, the server runs detached.
 
@@ -57,7 +60,8 @@ bin/takk demo --reset
 ```
 
 `./start.sh` prints the URL and starts the installed LaunchAgent or the
-detached server. `./stop.sh` stops it and leaves the LaunchAgent installed.
+detached server. The URLs printed by `./start.sh` and `bin/takk status` open
+Decide. `./stop.sh` stops the server and leaves the LaunchAgent installed.
 `./uninstall.sh` removes the LaunchAgent, checkout binary and any user-scoped
 Claude Code plugin installed by this checkout's quickstart. It keeps board
 data and configuration by default. Confirm the terminal prompt or pass

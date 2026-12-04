@@ -324,7 +324,7 @@ func lifecycleCommand(ctx context.Context, name string, args []string, out, errO
 		if err != nil {
 			return err
 		}
-		_, err = fmt.Fprintf(out, "Server is running at %s.\n", record.Origin)
+		_, err = fmt.Fprintf(out, "Server is running at %s\n", record.Origin)
 		return err
 	}
 

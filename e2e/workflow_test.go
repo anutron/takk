@@ -270,6 +270,15 @@ type answers struct {
 
 func TestStandaloneWorkflow(t *testing.T) {
 	f, stop := setup(t)
+	root, err := f.client.Get(f.origin + "/?board=" + fmt.Sprint(f.boardID))
+	check(t, err)
+	shell, err := io.ReadAll(root.Body)
+	_ = root.Body.Close()
+	check(t, err)
+	if want := fmt.Sprintf("%s/decide?board=%d", f.origin, f.boardID); root.StatusCode != http.StatusOK || root.Request.URL.String() != want || !bytes.Contains(shell, []byte(`/decide/app.js`)) {
+		t.Fatalf("origin root returned %d at %s, want the Decide shell at %s", root.StatusCode, root.Request.URL, want)
+	}
+	f.rest(t, f.client, "GET", f.boardPath+"/items", "", "", http.StatusUnauthorized, nil)
 	stream := f.httpMCP(t)
 	proxy := connect(t, &sdk.CommandTransport{Command: f.command(context.Background(), "", "mcp")})
 	httpItem := call[board.Item](t, stream, "board_post", decision("Deploy via HTTP"))

@@ -18,8 +18,11 @@ async function main() {
     const button = name => page.getByRole("button", { name, exact: true });
     const tab = name => page.getByRole("tab", { name });
 
-    await page.goto(launch);
+    const rootLaunch = new URL(launch);
+    rootLaunch.pathname = "/";
+    await page.goto(rootLaunch.href);
     await card(stale).waitFor();
+    assert.equal(new URL(page.url()).pathname, "/decide");
     assert.equal(new URL(page.url()).hash, "", "ticket URL fragment should be cleared");
 
     await tab(/Other/).click();
