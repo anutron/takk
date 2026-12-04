@@ -27,6 +27,7 @@ use `Cache-Control: no-store`. Errors are objects with `code` and `message`.
 | Method and path | Input and result |
 | --- | --- |
 | `GET /boards/{board}/items` | Optional `kind`, `state`, `include_closed`, `include_deferred`, `include_definitions`, `after_id`, and `limit`. Returns `{items, counts, cursor, next_id?, definitions?}`. |
+| `GET /boards/{board}/items?order=recent_terminal` | Optional `kind`, `exclude_kind`, `state`, `include_definitions`, `page_cursor`, and `limit`. Returns `{items, cursor, next_page_cursor?, definitions?}`. |
 | `POST /boards/{board}/items` | `{kind, subject, body, fields?, assignee?, actor?}`. Returns the created item with status 201. |
 | `GET /items/{item}` | Returns the complete item, including its current `revision` and pinned `kind_version`. |
 | `GET /items/{item}/kind` | Returns the pinned kind definition. |
@@ -44,6 +45,18 @@ next page can be empty. Item counts cover the whole board, including
 Ready items are open, non-deferred and have no pending trigger. With
 `include_definitions=true`, match each item's `kind` and `kind_version` to
 a definition's `key` and `version` in that page.
+
+With `order=recent_terminal`, the list includes only finished items, ordered
+by their terminal transition's `updated_at` descending and then by ID
+descending. Use `kind` for a single kind or `exclude_kind` to omit one. Keep
+the board and filters the same and pass the opaque `next_page_cursor` as
+`page_cursor` to advance while present. Reusing a cursor with another board
+or a different `kind`, `exclude_kind`, or `state` returns HTTP 400. A `state`
+filter applies after the index seek and can scan the whole finished history
+when matches are sparse. This order uses the same limits
+and board authorization as the default list. It ignores `include_closed`
+and `include_deferred`, omits board counts, and rejects a nonzero `after_id`.
+The response's `cursor` is still the board's event cursor.
 
 Kind fields marked `integration_only` require an administrator or integration
 for writes. A `json` field supports up to 64 KiB of structured data.
@@ -103,6 +116,7 @@ return HTTP 200 with mixed outcomes. Each accepted result includes a
 | Method and path | Input and result |
 | --- | --- |
 | `GET /events` | `board_id`, optional `cursor`, `limit`, and `wait_ms` (0–30,000). Administrators and integrations can omit `board_id` for a cross-board stream. Returns `{events, cursor, more, resnapshot}`. |
+| `GET /events/head` | Same `board_id` and authorization scope as `GET /events`. Returns only `{cursor}` for the current head. |
 | `GET /inbox` | `board_id` and optional `limit`. Administrators and integrations can omit `board_id` to read their notices across accessible boards. Feedback includes the actor's display name. |
 | `POST /inbox/ack` | `{board_id?, notice_ids}`. Administrators and integrations can omit the board to acknowledge across accessible boards. Returns `{acknowledged}`. |
 | `POST /inbox/wake-claim` | `{board_id, notice_ids, claim, release?}`. Returns `{changed}` with the number claimed or released by this attempt. |
@@ -111,9 +125,12 @@ Start with a board item snapshot and pass its cursor to `/events`.
 Process event IDs idempotently and continue from each returned cursor.
 If `resnapshot` is true, fetch a fresh item snapshot. Use the inbox to recover
 durable answers and comments, and acknowledge each notice after handling it.
-Cross-board event calls start without a cursor. Keep their cursors separate
-from single-board cursors. After rebuilding state for a cross-board gap, resume
-with the cursor returned alongside `resnapshot`.
+To follow from the current head, capture it before fetching fresh snapshots,
+then pass it as `cursor` to `GET /events` in the same scope. Changes that
+commit after the head are available in the stream, subject to event retention.
+Leave the cursor blank to replay cross-board history. Keep cross-board cursors
+separate from single-board cursors. After rebuilding state for a cross-board
+gap, resume with the cursor returned alongside `resnapshot`.
 The mod claims pending notices before a wake, and a claimed notice carries
 `wake_claimed: true` until released or acknowledged. The claim is a unique
 attempt identifier. Release it only if the hint definitely did not enter the

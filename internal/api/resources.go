@@ -173,11 +173,21 @@ func (s server) listItems(r request) {
 		Kind: q.get("kind"), State: q.get("state"), IncludeClosed: q.flag("include_closed"),
 		IncludeDeferred: q.flag("include_deferred"), IncludeDefinitions: q.flag("include_definitions"),
 		AfterID: q.number("after_id", 0, 0, math.MaxInt64), Limit: int(q.number("limit", 50, 1, 100)),
+		Order: q.get("order"), ExcludeKind: q.get("exclude_kind"), PageCursor: q.get("page_cursor"),
 	}
 	if !q.valid(r.ResponseWriter) {
 		return
 	}
 	view, err := s.service.List(r.Context(), r.cred, r.id, filter)
+	if filter.Order == board.OrderRecentTerminal {
+		reply(r.ResponseWriter, http.StatusOK, struct {
+			Items          []board.Item `json:"items"`
+			Cursor         string       `json:"cursor"`
+			NextPageCursor string       `json:"next_page_cursor,omitempty"`
+			Definitions    []board.Kind `json:"definitions,omitempty"`
+		}{view.Items, view.Cursor, view.NextPageCursor, view.Definitions}, err)
+		return
+	}
 	reply(r.ResponseWriter, http.StatusOK, view, err)
 }
 
@@ -282,6 +292,18 @@ func (s server) events(r request) {
 	}
 	page, err := s.service.WaitEvents(r.Context(), r.cred, id, cursor, limit, wait)
 	reply(r.ResponseWriter, http.StatusOK, page, err)
+}
+
+func (s server) eventsHead(r request) {
+	q := r.query()
+	id := q.number("board_id", 0, 1, math.MaxInt64)
+	if !q.valid(r.ResponseWriter) {
+		return
+	}
+	cursor, err := s.service.EventsHead(r.Context(), r.cred, id)
+	reply(r.ResponseWriter, http.StatusOK, struct {
+		Cursor string `json:"cursor"`
+	}{cursor}, err)
 }
 
 func (s server) inbox(r request) {

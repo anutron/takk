@@ -169,6 +169,10 @@ type UpdateInput struct {
 	ExpectedGeneration    *int64                     `json:"expected_generation,omitempty"`
 }
 
+// OrderRecentTerminal selects terminal items by finish time and then ID, descending.
+const OrderRecentTerminal = "recent_terminal"
+
+// ListFilter selects items on a board. The default order is ascending by ID.
 type ListFilter struct {
 	Kind               string
 	State              string
@@ -177,6 +181,12 @@ type ListFilter struct {
 	AfterID            int64
 	Limit              int
 	IncludeDefinitions bool
+	// OrderRecentTerminal selects only terminal items. It ignores IncludeClosed
+	// and IncludeDeferred and uses PageCursor for paging.
+	Order string
+	// ExcludeKind and PageCursor apply to OrderRecentTerminal only.
+	ExcludeKind string
+	PageCursor  string
 }
 
 type ItemCounts struct {
@@ -203,6 +213,8 @@ type Snapshot struct {
 	Cursor      string `json:"cursor"`
 	NextID      int64  `json:"next_id,omitempty"`
 	Definitions []Kind `json:"definitions,omitempty"`
+	// NextPageCursor continues a recent terminal page. Use Cursor for Events.
+	NextPageCursor string `json:"next_page_cursor,omitempty"`
 }
 
 type Response struct {

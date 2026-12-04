@@ -70,10 +70,17 @@ func (c *Client) PublishKind(ctx context.Context, input Kind) (Kind, error) {
 	return call[Kind](ctx, c, http.MethodPost, "/kinds", nil, input)
 }
 
+// ListItems lists items in ascending ID order by default. With OrderRecentTerminal,
+// pass NextPageCursor back as PageCursor with the same board, Kind, ExcludeKind,
+// and State to advance. Counts are unavailable in that order. Cursor always
+// refers to the board's event stream.
 func (c *Client) ListItems(ctx context.Context, id int64, filter ListFilter) (Snapshot, error) {
 	q := make(url.Values)
 	setString(q, "kind", filter.Kind)
 	setString(q, "state", filter.State)
+	setString(q, "order", filter.Order)
+	setString(q, "exclude_kind", filter.ExcludeKind)
+	setString(q, "page_cursor", filter.PageCursor)
 	setNumber(q, "after_id", filter.AfterID)
 	setNumber(q, "limit", int64(filter.Limit))
 	q.Set("include_closed", strconv.FormatBool(filter.IncludeClosed))
@@ -133,6 +140,15 @@ func (c *Client) Events(ctx context.Context, filter EventsQuery) (EventPage, err
 	setNumber(q, "wait_ms", filter.Wait.Milliseconds())
 	setString(q, "cursor", filter.Cursor)
 	return call[EventPage](ctx, c, http.MethodGet, "/events", q, nil)
+}
+
+// EventsHead captures the current stream position without replaying events.
+// Capture it before fetching a fresh snapshot, then pass it to Events with the
+// same BoardID to receive subsequent changes.
+func (c *Client) EventsHead(ctx context.Context, filter EventsHeadQuery) (EventsHeadResult, error) {
+	q := make(url.Values)
+	setNumber(q, "board_id", filter.BoardID)
+	return call[EventsHeadResult](ctx, c, http.MethodGet, "/events/head", q, nil)
 }
 
 func (c *Client) Inbox(ctx context.Context, filter InboxQuery) (InboxResult, error) {

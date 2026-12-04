@@ -121,10 +121,31 @@ func (s *Service) PruneEvents(ctx context.Context, cursor string) error {
 	return err
 }
 
+const eventBoards = ` FROM boards b WHERE (?=0 OR b.id=?)` + boardAccess
+
+// EventsHead captures a cursor for the same scope as Events without reading event rows.
+func (s *Service) EventsHead(ctx context.Context, cred Credential, boardID int64) (string, error) {
+	return authorized(ctx, s, cred, GrantRead, func(tx *sql.Tx, a access) (string, error) {
+		args, err := s.deliveryScope(ctx, tx, a, boardID)
+		if err != nil {
+			return "", err
+		}
+		var head, version int64
+		err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(b.event_head),0),
+			COALESCE(MAX(b.event_prune_version),0)`+eventBoards, args...).Scan(&head, &version)
+		if err != nil {
+			return "", err
+		}
+		if boardID == 0 {
+			return makeCrossBoardCursor(head, version), nil
+		}
+		return makeCursor(boardID, head), nil
+	})
+}
+
 func (s *Service) Events(ctx context.Context, cred Credential, boardID int64, cursor string, limit int) (EventPage, error) {
 	return authorized(ctx, s, cred, GrantRead, func(tx *sql.Tx, a access) (EventPage, error) {
 		var sequence, knownVersion int64
-		const accessible = ` FROM boards b WHERE (?=0 OR b.id=?)` + boardAccess
 		args, err := s.deliveryScope(ctx, tx, a, boardID)
 		if err != nil {
 			return EventPage{}, err
@@ -146,7 +167,7 @@ func (s *Service) Events(ctx context.Context, cred Credential, boardID int64, cu
 		var head, floor, version, gapVersion int64
 		err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(b.event_head),0),COALESCE(MAX(b.event_floor),0),
 			COALESCE(MAX(b.event_prune_version),0),
-			COALESCE(MAX(CASE WHEN b.event_floor>? THEN b.event_prune_version END),0)`+accessible,
+			COALESCE(MAX(CASE WHEN b.event_floor>? THEN b.event_prune_version END),0)`+eventBoards,
 			append([]any{sequence}, args...)...).Scan(&head, &floor, &version, &gapVersion)
 		if err != nil {
 			return EventPage{}, err
@@ -171,7 +192,7 @@ func (s *Service) Events(ctx context.Context, cred Credential, boardID int64, cu
 		}
 		limit = pageLimit(limit)
 		rows, err := tx.QueryContext(ctx, `SELECT id,board_id,item_id,revision,operation,at,principal_id,relayed_by FROM events
-			WHERE board_id IN (SELECT b.id`+accessible+`) AND id>? ORDER BY id LIMIT ?`, append(args, sequence, limit+1)...)
+			WHERE board_id IN (SELECT b.id`+eventBoards+`) AND id>? ORDER BY id LIMIT ?`, append(args, sequence, limit+1)...)
 		if err != nil {
 			return EventPage{}, err
 		}
