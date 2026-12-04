@@ -78,7 +78,11 @@ func (s *Service) Post(ctx context.Context, cred Credential, boardID int64, inpu
 		if err != nil {
 			return Item{}, err
 		}
-		return s.postOnBoard(ctx, tx, a, b, input)
+		item, err := s.postOnBoard(ctx, tx, a, b, input)
+		if err != nil {
+			return item, err
+		}
+		return item, s.completeSetupTrial(ctx, tx, b, a)
 	})
 }
 

@@ -50,7 +50,7 @@ func (s *Service) PrepareDemo(ctx context.Context, agent, human Credential) (Boa
 			return result{}, ErrForbidden
 		}
 		b, err := scanBoard(tx.QueryRowContext(ctx, `SELECT `+boardColumns+` FROM boards b
-			WHERE b.namespace=? AND b.mode=? AND b.ownership_key=?`, s.settings.Namespace, demoMode, reviewer.ID))
+			WHERE b.namespace=? AND b.mode=? AND b.ownership_key=?`, s.settings().Namespace, demoMode, reviewer.ID))
 		if err == nil {
 			return result{Board: b.Board}, nil
 		}
@@ -59,7 +59,7 @@ func (s *Service) PrepareDemo(ctx context.Context, agent, human Credential) (Boa
 		}
 		b, err = scanBoard(tx.QueryRowContext(ctx, `INSERT INTO boards(namespace,mode,ownership_key,name,owner,kinds)
 			VALUES(?,?,?,'Demo board',?,'["decision","fyi","action","todo"]')
-			RETURNING id,name,mode,owner,ownership_key,kinds,event_head,event_floor`, s.settings.Namespace, demoMode, reviewer.ID, reviewer.ID))
+			RETURNING id,name,mode,owner,ownership_key,kinds,event_head,event_floor`, s.settings().Namespace, demoMode, reviewer.ID, reviewer.ID))
 		if err != nil {
 			return result{}, err
 		}
@@ -94,7 +94,7 @@ func (s *Service) ResetDemo(ctx context.Context, human Credential) (bool, error)
 		}
 		var id int64
 		err := tx.QueryRowContext(ctx, `SELECT id FROM boards WHERE namespace=? AND mode=? AND ownership_key=? AND owner=?`,
-			s.settings.Namespace, demoMode, a.ID, a.ID).Scan(&id)
+			s.settings().Namespace, demoMode, a.ID, a.ID).Scan(&id)
 		if errors.Is(err, sql.ErrNoRows) {
 			return false, nil
 		}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -22,7 +21,6 @@ import (
 	"github.com/argus-foundry/takk/internal/board"
 	"github.com/argus-foundry/takk/internal/brand"
 	"github.com/argus-foundry/takk/internal/config"
-	"github.com/mattn/go-isatty"
 	"golang.org/x/sys/unix"
 )
 
@@ -51,10 +49,10 @@ func localReviewerToken(cfg config.Config) (string, error) {
 	return secret, nil
 }
 
-func quickstartCommand(ctx context.Context, args []string, in *os.File, out, errOut io.Writer) error {
+func quickstartCommand(ctx context.Context, args []string, out, errOut io.Writer) error {
 	flags := flag.NewFlagSet(brand.Name+" quickstart", flag.ContinueOnError)
 	flags.SetOutput(errOut)
-	yes := flags.Bool("yes", false, "accept the defaults without prompting")
+	flags.Bool("yes", false, "accept the defaults (quickstart always runs without prompts)")
 	noBrowser := flags.Bool("no-browser", false, "print the review link")
 	noDemo := flags.Bool("no-demo", false, "open the project board without creating the demo")
 	wantPlugin := flags.Bool("install-plugin", false, "install the Claude Code plugin at user scope")
@@ -83,11 +81,7 @@ func quickstartCommand(ctx context.Context, args []string, in *os.File, out, err
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
-	input := bufio.NewReader(in)
-	interactive := !*yes && isatty.IsTerminal(in.Fd())
-	setup, err := prepareQuickstart(ctx, dir, project, out, func() bool {
-		return !*noDemo && (!interactive || confirm(input, out, "Create an example demo board? [Y/n] ", true))
-	})
+	setup, err := prepareQuickstart(ctx, dir, project, out, !*noDemo)
 	if err != nil {
 		return err
 	}
@@ -105,11 +99,11 @@ func quickstartCommand(ctx context.Context, args []string, in *os.File, out, err
 	}
 	binDir := filepath.Dir(executable)
 	checkout := filepath.Dir(binDir)
-	offerClaude(ctx, cfg, checkout, binDir, *wantPlugin, interactive, input, out)
+	offerClaude(ctx, cfg, checkout, binDir, *wantPlugin, out)
 
 	fmt.Fprintln(out, "\nNext steps")
 	fmt.Fprintf(out, "  Preferences: %s\n", setup.configFile)
-	fmt.Fprintln(out, "  Set board.mode (project, session or named), board.allow_override, kinds and port.")
+	fmt.Fprintln(out, "  Open Getting started to choose your board preferences.")
 	binary := shellQuote(executable)
 	dirFlag := " --data-dir " + shellQuote(cfg.DataDir)
 	fmt.Fprintf(out, "  Status: %s status%s\n", binary, dirFlag)
@@ -127,7 +121,7 @@ type quickstartSetup struct {
 	link       string
 }
 
-func prepareQuickstart(ctx context.Context, dir, project string, out io.Writer, offerDemo func() bool) (quickstartSetup, error) {
+func prepareQuickstart(ctx context.Context, dir, project string, out io.Writer, demoEnabled bool) (quickstartSetup, error) {
 	var setup quickstartSetup
 	lock, err := lockFile(ctx, filepath.Join(dir, "quickstart.lock"), true)
 	if err != nil {
@@ -179,19 +173,29 @@ func prepareQuickstart(ctx context.Context, dir, project string, out io.Writer, 
 	if err != nil {
 		return setup, err
 	}
-	if offerDemo() {
+	var ids []int64
+	if demoEnabled {
 		demo, created, err := s.PrepareDemo(ctx, agentCred, humanCred)
 		if err != nil {
 			return setup, err
 		}
-		active = demo
+		ids = append(ids, demo.ID)
 		if created {
 			fmt.Fprintln(out, "Created the demo board with four example items.")
 		} else {
 			fmt.Fprintln(out, "Reusing the demo board.")
 		}
 	}
-	link, err := mintLocalReview(ctx, s, record, humanCred, []int64{active.ID})
+	onboarding, err := s.PrepareOnboarding(ctx, humanCred)
+	if err != nil {
+		return setup, err
+	}
+	focus := active.ID
+	if demoEnabled {
+		focus = onboarding.ID
+	}
+	ids = append(ids, active.ID, onboarding.ID)
+	link, err := mintLocalReview(ctx, s, record, cfg.ReviewOrigin(), humanCred, ids, focus)
 	if err != nil {
 		return setup, err
 	}
@@ -219,10 +223,10 @@ func localReviewLink(ctx context.Context, cfg config.Config, ids []int64) (strin
 		return "", err
 	}
 	defer closeDB()
-	return mintLocalReview(ctx, s, record, board.Bearer(token), ids)
+	return mintLocalReview(ctx, s, record, cfg.ReviewOrigin(), board.Bearer(token), ids, 0)
 }
 
-func mintLocalReview(ctx context.Context, s *board.Service, record serverRecord, human board.Credential, ids []int64) (string, error) {
+func mintLocalReview(ctx context.Context, s *board.Service, record serverRecord, publicOrigin string, human board.Credential, ids []int64, focus int64) (string, error) {
 	if err := record.request(ctx, http.MethodGet, "/healthz"); err != nil {
 		return "", err
 	}
@@ -230,11 +234,23 @@ func mintLocalReview(ctx context.Context, s *board.Service, record serverRecord,
 	if err != nil {
 		return "", err
 	}
-	origin, err := url.Parse(record.Origin)
+	origin, err := url.Parse(publicOrigin)
 	if err != nil {
 		return "", err
 	}
-	return reviewURL(*origin, ticket, ids), nil
+	link := reviewURL(*origin, ticket, ids)
+	if focus != 0 {
+		// Keep the ticket fragment and explicitly focus one of the scoped boards.
+		url, err := url.Parse(link)
+		if err != nil {
+			return "", err
+		}
+		query := url.Query()
+		query.Set("board", strconv.FormatInt(focus, 10))
+		url.RawQuery = query.Encode()
+		link = url.String()
+	}
+	return link, nil
 }
 
 func ensureLocalConfig(cfg config.Config) (string, error) {
@@ -260,25 +276,6 @@ func ensureLocalConfig(cfg config.Config) (string, error) {
 	return path, err
 }
 
-func confirm(in *bufio.Reader, out io.Writer, prompt string, fallback bool) bool {
-	for {
-		fmt.Fprint(out, prompt)
-		line, err := in.ReadString('\n')
-		switch strings.ToLower(strings.TrimSpace(line)) {
-		case "y", "yes":
-			return true
-		case "n", "no":
-			return false
-		case "":
-			return fallback
-		}
-		if err != nil {
-			return fallback
-		}
-		fmt.Fprintln(out, "Enter yes or no.")
-	}
-}
-
 func openReview(ctx context.Context, link string) bool {
 	var program string
 	switch runtime.GOOS {
@@ -302,10 +299,10 @@ func shellQuote(value string) string {
 	return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'"
 }
 
-func offerClaude(ctx context.Context, cfg config.Config, checkout, binDir string, requested, interactive bool, input *bufio.Reader, out io.Writer) {
+func offerClaude(ctx context.Context, cfg config.Config, checkout, binDir string, requested bool, out io.Writer) {
 	claude, err := exec.LookPath("claude")
 	if err != nil {
-		fmt.Fprintln(out, "Claude Code CLI unavailable. Skipping the plugin offer.")
+		fmt.Fprintln(out, "Claude Code CLI unavailable.")
 		return
 	}
 	prefix := brand.EnvPrefix()
@@ -313,27 +310,23 @@ func offerClaude(ctx context.Context, cfg config.Config, checkout, binDir string
 		shellQuote(binDir), prefix, shellQuote(cfg.DataDir), prefix, cfg.Port)
 	fmt.Fprintf(out, "Try the Claude Code plugin for one session:\n  %s --plugin-dir %s\n",
 		launch, shellQuote(filepath.Join(checkout, "plugin")))
-	if !requested && !interactive {
+	pluginID := brand.Name + "@" + brand.Name
+	uninstall := "claude plugin uninstall " + pluginID + " --scope user"
+	install := []string{"plugin", "install", brand.Name, "--marketplace", "argus-foundry/" + brand.Name, "--scope", "user"}
+	fmt.Fprintf(out, "Optional persistent Claude Code plugin (user scope):\n  claude %s\n", strings.Join(install, " "))
+	fmt.Fprintf(out, "Uninstall: %s\n", uninstall)
+	if !requested {
 		fmt.Fprintln(out, "For persistent Claude Code installation, rerun quickstart with --install-plugin.")
 		return
 	}
-	pluginID := brand.Name + "@" + brand.Name
 	installed, err := claudePluginInstalled(ctx, claude, pluginID)
 	if err != nil {
 		fmt.Fprintf(out, "Could not check Claude Code plugins: %v. Skipping installation.\n", err)
 		return
 	}
-	uninstall := "claude plugin uninstall " + pluginID + " --scope user"
 	if installed {
 		fmt.Fprintln(out, "The Claude Code plugin is already installed.")
 	} else {
-		install := []string{"plugin", "install", brand.Name, "--marketplace", "argus-foundry/" + brand.Name, "--scope", "user"}
-		fmt.Fprintln(out, "Optional persistent Claude Code plugin (user scope):")
-		fmt.Fprintf(out, "  claude %s\n", strings.Join(install, " "))
-		fmt.Fprintf(out, "  Uninstall: %s\n", uninstall)
-		if !requested && !confirm(input, out, "Install the Claude Code plugin? [y/N] ", false) {
-			return
-		}
 		cmd := exec.CommandContext(ctx, claude, install...)
 		cmd.Stdout, cmd.Stderr = out, out
 		if err := cmd.Run(); err != nil {

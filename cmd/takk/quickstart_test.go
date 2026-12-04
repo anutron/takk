@@ -1,15 +1,68 @@
 package main
 
 import (
-	"bufio"
 	"bytes"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/argus-foundry/takk/internal/brand"
 	"github.com/argus-foundry/takk/internal/config"
 )
+
+func TestQuickstartSkillLauncher(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("PATH", root)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(root, ".claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(root, ".codex"))
+	t.Setenv("FAKE_BIN", root)
+	launcher, err := filepath.Abs(filepath.Join(pluginDir, "scripts/board-cli.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() (string, error) {
+		cmd := exec.CommandContext(t.Context(), launcher, "quickstart", "--no-browser")
+		cmd.Dir = root
+		out, err := cmd.CombinedOutput()
+		return strings.TrimSpace(string(out)), err
+	}
+	if out, err := run(); err == nil || !strings.Contains(out, "Install Go from https://go.dev/dl/") {
+		t.Fatalf("missing Go: %q (%v)", out, err)
+	}
+	fakeCLI := "#!/bin/sh\nprintf '%s\\n' \"$*\"\n"
+	fakeGo := `#!/bin/sh
+case "$*" in
+    'env GOBIN') printf '%s\n' "$FAKE_BIN" ;;
+    'install github.com/argus-foundry/` + brand.Name + `/cmd/` + brand.Name + `@latest') printf '%s\n' installed ;;
+    *) exit 2 ;;
+esac
+`
+	if err := os.WriteFile(filepath.Join(root, "go"), []byte(fakeGo), 0700); err != nil {
+		t.Fatal(err)
+	}
+	// The install fixture places the resulting binary outside of PATH, as
+	// happens when an operator has not added GOBIN to their shell.
+	dir := filepath.Join(root, "go-bin")
+	if err := os.Mkdir(dir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("FAKE_BIN", dir)
+	if err := os.WriteFile(filepath.Join(dir, brand.Name), []byte(fakeCLI), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(); err != nil || out != "installed\nquickstart --no-browser" {
+		t.Fatalf("Go install: %q (%v)", out, err)
+	}
+	if err := os.WriteFile(filepath.Join(root, brand.Name), []byte(fakeCLI), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := run(); err != nil || out != "quickstart --no-browser" {
+		t.Fatalf("binary on PATH: %q (%v)", out, err)
+	}
+}
 
 func TestOfferClaude(t *testing.T) {
 	home := t.TempDir()
@@ -21,14 +74,12 @@ func TestOfferClaude(t *testing.T) {
 	marker := filepath.Join(home, "commands")
 	t.Setenv("CLAUDE_MARKER", marker)
 	const install = "plugin install takk --marketplace argus-foundry/takk --scope user"
-	const prompt = "Install the Claude Code plugin? [y/N] "
-	run := func(input string) string {
+	run := func(install bool) string {
 		var out bytes.Buffer
-		offerClaude(t.Context(), cfg, "/demo/checkout", "/demo/checkout/bin", false, true,
-			bufio.NewReader(strings.NewReader(input)), &out)
+		offerClaude(t.Context(), cfg, "/demo/checkout", "/demo/checkout/bin", install, &out)
 		return out.String()
 	}
-	if got := run("yes\n"); !strings.Contains(got, "Claude Code CLI unavailable") {
+	if got := run(false); !strings.Contains(got, "Claude Code CLI unavailable") {
 		t.Fatalf("missing CLI guidance: %q", got)
 	}
 	fake := `#!/bin/sh
@@ -42,21 +93,18 @@ esac
 	if err := os.WriteFile(filepath.Join(home, "claude"), []byte(fake), 0700); err != nil {
 		t.Fatal(err)
 	}
-	transcript := run("\n")
-	before, _, ok := strings.Cut(transcript, prompt)
-	if !ok || !strings.Contains(before, "  claude "+install+"\n") || !strings.Contains(before, "claude --plugin-dir") {
-		t.Fatalf("missing preview before consent: %q", transcript)
+	transcript := run(false)
+	if !strings.Contains(transcript, "  claude "+install+"\n") || !strings.Contains(transcript, "claude --plugin-dir") {
+		t.Fatalf("missing installation guidance: %q", transcript)
 	}
-	t.Logf("Plugin prompt transcript\n%s", transcript)
+	if _, err := os.Stat(marker); !os.IsNotExist(err) {
+		t.Fatalf("default ran Claude: %v", err)
+	}
+	if got := run(true); !strings.Contains(got, "Claude Code plugin installed.") {
+		t.Fatalf("explicit install failed: %q", got)
+	}
 	commands, err := os.ReadFile(marker)
-	if err != nil || string(commands) != "plugin list --json\n" {
-		t.Fatalf("default decline commands = %q (%v)", commands, err)
-	}
-	if got := run("yes\n"); !strings.Contains(got, "Claude Code plugin installed.") {
-		t.Fatalf("accepted offer did not install: %q", got)
-	}
-	commands, err = os.ReadFile(marker)
-	if want := "plugin list --json\nplugin list --json\n" + install + "\n"; err != nil || string(commands) != want {
+	if want := "plugin list --json\n" + install + "\n"; err != nil || string(commands) != want {
 		t.Fatalf("accepted offer commands = %q, want %q (%v)", commands, want, err)
 	}
 }

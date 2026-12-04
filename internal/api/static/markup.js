@@ -2,6 +2,7 @@ globalThis.BoardDecisions = (() => {
   function noteError(item,draft) {
     if(typeof draft?.note!=='string'||new TextEncoder().encode(draft.note).length>4096)return 'Required note missing or too long. Edit this response.';
     const transition=item.transitions?.find(t=>t.key===(item.kind==='decision'&&draft.choice?'answer':draft.action));
+    if(item.setup&&['named','choose'].includes(draft.choice)&&!draft.note.trim())return 'Enter the preference details before submitting.';
     const required=draft.choice==='other'||transition?.require_feedback||transition?.feedback==='comment';
     if(required&&!draft.note.trim()&&(draft.choice==='other'||!(draft.annotations||[]).length))return 'Required note missing or too long. Edit this response.';
     return '';
@@ -12,6 +13,7 @@ globalThis.BoardDecisions = (() => {
     if(draft.stale||a.length>20||a.some(v=>!v||!['COMMENT','DELETION'].includes(v.type)||typeof v.comment!=='string'||new TextEncoder().encode(v.comment).length>4096||(v.type==='COMMENT'&&!v.comment.trim())))return false;
     const transition=item.transitions?.find(t=>t.key===(item.kind==='decision'&&draft.choice?'answer':draft.action));
     if(!transition)return false;
+    if(item.setup&&['named','choose'].includes(draft.choice)&&!draft.note.trim())return false;
     if(!['decision','fyi','action','todo'].includes(item.kind)){
       if(transition.feedback==='answer'){
         const options=item.fields?.[transition.options_field]?.options;

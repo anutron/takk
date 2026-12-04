@@ -18,11 +18,12 @@ globalThis.DecideAPI = (() => {
     return body;
   }
 
-  function item(raw, definition) {
+  function item(raw, definition, setup = raw.author_principal === 'board-setup') {
     const fields = raw.fields || {};
     const kind = definition?.key === raw.kind ? definition : null;
     return {
       ...raw,
+      setup,
       definition: kind,
       structured: raw.kind === 'decision' ? fields.options : undefined,
       blocking: fields.blocking,
@@ -30,7 +31,7 @@ globalThis.DecideAPI = (() => {
       trigger_pending: fields.trigger_pending,
       command: fields.command,
       resolution_note: raw.note,
-      transitions: (kind?.transitions || []).filter(t => t.from === raw.state && t.roles.includes('human')),
+      transitions: (kind?.transitions || []).filter(t => t.from === raw.state && t.roles.includes('human') && (!setup || t.key !== 'done')),
     };
   }
 
@@ -82,8 +83,8 @@ globalThis.DecideAPI = (() => {
         const tab = category(kind);
         open[tab] = (open[tab] || 0) + count.open;
       }
-      const { name, parent_board_id } = roster[index];
-      rows.push({ board_id: role, name, parent_board_id, open, deferred: counts.deferred, closed: counts.closed });
+      const { name, parent_board_id, mode } = roster[index];
+      rows.push({ board_id: role, name, parent_board_id, mode, open, deferred: counts.deferred, closed: counts.closed });
       cursors.set(role, cursor);
     }
     return {

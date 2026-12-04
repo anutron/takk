@@ -264,7 +264,7 @@ func (s *Service) loadKind(ctx context.Context, tx *sql.Tx, key string, version 
 		return Kind{}, ErrNotFound
 	}
 	var raw string
-	err := tx.QueryRowContext(ctx, `SELECT definition FROM kinds WHERE namespace=? AND key=? AND (?=0 OR version=?) ORDER BY version DESC LIMIT 1`, s.settings.Namespace, key, version, version).Scan(&raw)
+	err := tx.QueryRowContext(ctx, `SELECT definition FROM kinds WHERE namespace=? AND key=? AND (?=0 OR version=?) ORDER BY version DESC LIMIT 1`, s.settings().Namespace, key, version, version).Scan(&raw)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Kind{}, ErrNotFound
 	}
@@ -285,7 +285,7 @@ func (s *Service) PublishKind(ctx context.Context, cred Credential, k Kind) (Kin
 			return Kind{}, err
 		}
 		var next int
-		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version),0)+1 FROM kinds WHERE namespace=? AND key=?`, s.settings.Namespace, k.Key).Scan(&next); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version),0)+1 FROM kinds WHERE namespace=? AND key=?`, s.settings().Namespace, k.Key).Scan(&next); err != nil {
 			return Kind{}, err
 		}
 		if k.Version != 0 && k.Version != next {
@@ -299,7 +299,7 @@ func (s *Service) PublishKind(ctx context.Context, cred Credential, k Kind) (Kin
 		if len(raw) > 65536 {
 			return Kind{}, ErrInvalid
 		}
-		_, err = tx.ExecContext(ctx, `INSERT INTO kinds(namespace,key,version,definition) VALUES(?,?,?,?)`, s.settings.Namespace, k.Key, k.Version, string(raw))
+		_, err = tx.ExecContext(ctx, `INSERT INTO kinds(namespace,key,version,definition) VALUES(?,?,?,?)`, s.settings().Namespace, k.Key, k.Version, string(raw))
 		return k, err
 	})
 }
@@ -318,7 +318,7 @@ func (s *Service) kindCatalog(ctx context.Context, tx *sql.Tx, keys []string) ([
 
 func (s *Service) enabledKeys(b boardRecord) ([]string, error) {
 	if !b.kinds.Valid {
-		return s.settings.EnabledKinds, nil
+		return s.settings().EnabledKinds, nil
 	}
 	var keys []string
 	err := json.Unmarshal([]byte(b.kinds.String), &keys)

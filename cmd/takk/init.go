@@ -110,7 +110,7 @@ func initCommand(ctx context.Context, cfg config.Config, s *board.Service, cwd s
 
 func projectPrincipal(id, project, session string) board.Principal {
 	return board.Principal{ID: id, Role: board.Agent, Project: project, Session: session,
-		Grants: board.GrantRead | board.GrantPost | board.GrantUpdate | board.GrantRespond | board.GrantInbox}
+		Grants: board.GrantRead | board.GrantPost | board.GrantUpdate | board.GrantRespond | board.GrantInbox | board.GrantCreateBoard}
 }
 
 func fileCredential(ctx context.Context, cfg config.Config, s *board.Service, directory, filename string, p board.Principal, reuse bool) (string, bool, error) {

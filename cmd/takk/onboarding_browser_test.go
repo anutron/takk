@@ -1,0 +1,166 @@
+//go:build e2e
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/argus-foundry/takk/internal/brand"
+	"github.com/argus-foundry/takk/internal/config"
+)
+
+type onboardingBrowserFixture struct {
+	Launch  string `json:"launch"`
+	Origin  string `json:"origin"`
+	Agent   string `json:"agent"`
+	Config  string `json:"config"`
+	Mapping string `json:"mapping"`
+	Healthy string `json:"healthy"`
+	Port    int    `json:"port"`
+}
+
+type fakeDomainHealth struct {
+	marker string
+	data   string
+}
+
+func (f fakeDomainHealth) RoundTrip(r *http.Request) (*http.Response, error) {
+	if r.URL.String() != "https://"+brand.DomainHost+"/healthz" {
+		return nil, errors.New("unexpected health URL")
+	}
+	if _, err := os.Stat(f.marker); err != nil {
+		return nil, err
+	}
+	instance, err := readServer(f.data)
+	if err != nil {
+		return nil, err
+	}
+	headers := make(http.Header)
+	headers.Set(instanceHeader, instance.instance())
+	return &http.Response{StatusCode: http.StatusNoContent, Header: headers, Body: http.NoBody}, nil
+}
+
+func TestOnboardingInChromium(t *testing.T) {
+	if os.Getenv(brand.EnvPrefix()+"E2E_BROWSER") != "1" {
+		t.Skip("set TAKK_E2E_BROWSER=1 with Playwright and Chromium available")
+	}
+	node, err := exec.LookPath("node")
+	browserCheck(t, err)
+	root := t.TempDir()
+	fakeBin, home := filepath.Join(root, "bin"), filepath.Join(root, "home")
+	launchAgents := filepath.Join(home, "Library", "LaunchAgents")
+	browserCheck(t, os.MkdirAll(launchAgents, 0700))
+	browserCheck(t, os.Mkdir(fakeBin, 0700))
+	for _, name := range []string{"claude", "puma-dev", "sudo"} {
+		browserCheck(t, os.WriteFile(filepath.Join(fakeBin, name), []byte("#!/bin/sh\nexit 99\n"), 0700))
+	}
+	browserCheck(t, os.WriteFile(filepath.Join(launchAgents, "io.puma.dev.plist"), []byte(
+		`<?xml version="1.0"?><plist><dict><key>ProgramArguments</key><array>
+		<string>/fake/puma-dev</string><string>-d</string><string>test</string>
+		</array></dict></plist>`), 0600))
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", fakeBin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv(brand.EnvPrefix()+"CONFIG", "")
+	t.Setenv(brand.EnvPrefix()+"LISTEN_ADDRESS", "127.0.0.1")
+
+	desktop := launchOnboardingBrowserFixture(t, root, home)
+	fixtures := map[string]any{
+		"desktop":        desktop,
+		"phone":          launchOnboardingBrowserFixture(t, root, home),
+		"executablePath": os.Getenv(brand.EnvPrefix() + "E2E_CHROMIUM"),
+		"screenshots":    os.Getenv(brand.EnvPrefix() + "E2E_SCREENSHOTS"),
+	}
+	payload, err := json.Marshal(fixtures)
+	browserCheck(t, err)
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, node, "../../e2e/onboarding.cjs")
+	cmd.Stdin = bytes.NewReader(payload)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("onboarding browser checks: %v\n%s", err, out)
+	}
+	t.Setenv(brand.EnvPrefix()+"PORT", strconv.Itoa(desktop.Port))
+	setup, err := prepareQuickstart(t.Context(), filepath.Dir(desktop.Config), "example-project", io.Discard, true)
+	browserCheck(t, err)
+	if !strings.HasPrefix(setup.link, "https://"+brand.DomainHost+"/decide?") {
+		t.Fatal("fresh review link did not adopt the confirmed HTTPS origin")
+	}
+}
+
+func launchOnboardingBrowserFixture(t *testing.T, root, home string) onboardingBrowserFixture {
+	t.Helper()
+	data, err := os.MkdirTemp(root, "data-")
+	browserCheck(t, err)
+	socket, err := net.Listen("tcp4", "127.0.0.1:0")
+	browserCheck(t, err)
+	address := socket.Addr().(*net.TCPAddr)
+	browserCheck(t, socket.Close())
+	t.Setenv(brand.EnvPrefix()+"PORT", strconv.Itoa(address.Port))
+	cfg, err := config.LoadFor(data)
+	browserCheck(t, err)
+	ctx, cancel := context.WithCancel(context.Background())
+	service, closeDB, err := openBoardService(ctx, cfg)
+	if err != nil {
+		cancel()
+		t.Fatal(err)
+	}
+	ready := filepath.Join(data, "fake-domain-is-ready")
+	env := setupEnvironment{home: func() (string, error) { return home, nil }, resolverDir: filepath.Join(root, "resolvers"),
+		client: &http.Client{Transport: fakeDomainHealth{marker: ready, data: data}}}
+	exit := make(chan error, 1)
+	go func() { exit <- runServerWithSetup(ctx, cfg, service, env) }()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case err := <-exit:
+			if err != nil {
+				t.Error(err)
+			}
+		case <-time.After(8 * time.Second):
+			t.Error("onboarding fixture did not stop")
+		}
+		browserCheck(t, closeDB())
+	})
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		record, err := readServer(data)
+		if err == nil && record.request(t.Context(), http.MethodGet, "/healthz") == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("onboarding fixture did not start")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	setup, err := prepareQuickstart(t.Context(), data, "example-project", io.Discard, true)
+	browserCheck(t, err)
+	token, err := os.ReadFile(tokenFilePath(cfg, "example-project"))
+	browserCheck(t, err)
+	return onboardingBrowserFixture{
+		Launch: setup.link, Origin: fmt.Sprintf("http://127.0.0.1:%d", address.Port), Agent: strings.TrimSpace(string(token)),
+		Config: setup.configFile, Mapping: filepath.Join(home, ".puma-dev", brand.Name), Healthy: ready, Port: address.Port,
+	}
+}
+
+func browserCheck(t *testing.T, err error) {
+	t.Helper()
+	if err != nil {
+		t.Fatal(err)
+	}
+}

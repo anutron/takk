@@ -1,25 +1,42 @@
 # Quickstart
 
-Run this from the checkout on macOS or Linux with Go installed.
+## From Claude Code
+
+With the board plugin enabled, run its quickstart skill (`/takk:quickstart`).
+It uses the CLI on PATH, builds it from a local checkout, or installs the
+latest version with Go. It registers the current project and a local reviewer,
+starts the service, and opens Decide without asking setup questions.
+
+Open **Getting started** and choose **Yes** or **Hell yes** to set your
+preferences. You can defer the invitation and keep using the defaults.
+The **Demo board** has a sample decision, FYI, action and todo.
+
+If you choose **Sexy domain**, follow the action card’s puma-dev commands on
+macOS. Decide checks the HTTPS address and closes the action once the service
+responds there. Fresh review links then use the HTTPS address. Follow the
+last card’s example prompt to make your first post. If Claude was open before
+setup, use `/reload-plugins` or reopen it in the same project.
+
+## From a checkout
+
+On macOS or Linux with Go installed, run the same setup from the checkout.
 
 ```sh
 ./quickstart.sh
 ```
 
-Quickstart builds the CLI, creates or reuses the local data and preferences,
-registers the current project and a human reviewer, and waits for the
-background server at `http://127.0.0.1:7337`. Accept the demo to open a sample
-decision, FYI, action and todo in Decide. If the browser is unavailable,
-quickstart prints a one-use link. Open it within 90 seconds. Rerunning
-quickstart gives you a fresh link and reuses the existing server and demo.
+The default browser address is `http://takk.localhost:7337`. For a headless run
+use `./quickstart.sh --no-browser` and open the printed one-use link within 90
+seconds. Rerunning gives you a fresh link and reuses your setup. Pass
+`--no-demo` to focus the project board and skip creating the example board.
 
 ## Preferences and server commands
 
-Quickstart prints the path to `config.toml`. Set `board.mode` to `project`,
-`session` or `named`. For named mode, also set `board.name`. Use
-`board.allow_override` to control manual board selection, `kinds` to set
-enabled item kinds and `port` to change the local listener port. Stop the
-server and rerun quickstart to apply changes.
+Quickstart prints the path to `config.toml`. Decide saves the walkthrough
+preferences there. If editing the file by hand, stop and restart the service
+to apply changes. For separate session boards, register each agent session
+with `takk init -session <name>` and use the printed path as `TAKK_TOKEN_FILE`
+when launching it.
 
 ```sh
 bin/takk status
@@ -35,16 +52,12 @@ status, stop and demo commands to work with a separate installation. For
 `takk decide BOARD_ID` or the MCP proxy, set `TAKK_DATA_DIR` to that same
 directory.
 
-For a headless run, use `./quickstart.sh --yes --no-browser`. Non-interactive
-runs create the demo and decline the Claude plugin offer by default. Add
-`--no-demo` to open the project board directly.
+## Manual setup checklist
 
-## Try the Claude Code plugin
-
-With Claude Code 2.1.292 or later, accept the optional prompt or pass
-`--install-plugin` to install the plugin at user scope. Quickstart shows
-the command before prompting and defaults to No. It also skips installation
-if Claude Code is missing or the plugin is already installed.
+Build the CLI with `make build`, run `bin/takk init` in the project, and start
+the service with `bin/takk serve`. To provision the local reviewer and print
+a one-use browser link, run `bin/takk quickstart --no-browser`.
+With Claude Code 2.1.292 or later, install the plugin at user scope with:
 
 ```sh
 claude plugin install takk --marketplace argus-foundry/takk --scope user

@@ -4,23 +4,26 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
+	"net/url"
 	"time"
 
+	"github.com/argus-foundry/takk/internal/brand"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
 // Proxy forwards stdio requests to a running local daemon. The daemon remains
 // the source of tool schemas, authorization and persisted state.
-func Proxy(ctx context.Context, address, secret string, transport sdk.Transport) error {
-	host, _, err := net.SplitHostPort(address)
-	if err != nil || host != "127.0.0.1" {
-		return errors.New("MCP daemon address must be on 127.0.0.1")
+func Proxy(ctx context.Context, origin, secret string, transport sdk.Transport) error {
+	address, err := url.Parse(origin)
+	if err != nil || address.User != nil || address.Path != "" || address.RawQuery != "" || address.Fragment != "" ||
+		!(address.Hostname() == "127.0.0.1" && address.Port() != "" && (address.Scheme == "http" || address.Scheme == "https") ||
+			address.Host == brand.DomainHost && address.Scheme == "https") {
+		return errors.New("MCP daemon must use an approved local origin")
 	}
 	client := sdk.NewClient(&sdk.Implementation{Name: "stdio-proxy"}, nil)
 	upstream, err := client.Connect(ctx, &sdk.StreamableClientTransport{
-		Endpoint:             "http://" + address + "/mcp",
+		Endpoint:             address.JoinPath("/mcp").String(),
 		DisableStandaloneSSE: true,
 		HTTPClient: &http.Client{
 			Transport:     bearerTransport{next: http.DefaultTransport, secret: secret},

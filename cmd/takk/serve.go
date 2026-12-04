@@ -19,6 +19,10 @@ import (
 var mounts []func(*http.ServeMux, *board.Service) error
 
 func runServer(ctx context.Context, cfg config.Config, service *board.Service) error {
+	return runServerWithSetup(ctx, cfg, service, localSetupEnvironment())
+}
+
+func runServerWithSetup(ctx context.Context, cfg config.Config, service *board.Service, setup setupEnvironment) error {
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	managed := cfg.Listen == "127.0.0.1"
@@ -71,6 +75,12 @@ func runServer(ctx context.Context, cfg config.Config, service *board.Service) e
 		defer os.Remove(filepath.Join(cfg.DataDir, serverPIDFile))
 		record.install(mux, stop)
 		instance = record.instance()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			watchOnboarding(ctx, service, cfg, setup, instance)
+		}()
+		defer func() { stop(); <-done }()
 	}
 	if cfg.TLSCertFile != "" {
 		go func() { result <- server.ServeTLS(listener, cfg.TLSCertFile, cfg.TLSKeyFile) }()

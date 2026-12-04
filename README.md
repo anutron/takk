@@ -4,19 +4,20 @@ A decision board for long-running AI agents
 
 ## Getting started
 
-Run this from the checkout on macOS or Linux with Go installed.
+In Claude Code, run the board plugin’s `/takk:quickstart` skill. It sets up the
+service and opens Decide on **Getting started**. Answer **Yes** or **Hell yes**
+to choose your preferences, or defer the card and start with the defaults.
+
+From a checkout on macOS or Linux, run the same setup with Go installed.
 
 ```sh
 ./quickstart.sh
 ```
 
-Quickstart builds the CLI, registers the project and a local reviewer,
-starts the service on `127.0.0.1:7337` and opens Decide. Accept the demo to
-try all four item kinds. Run `bin/takk status` to check the server and
-`bin/takk stop` to stop it. Rerun quickstart for a new review link or after
-editing preferences. Quickstart can install the Claude Code plugin from
-`argus-foundry/takk` when you opt in. See the [local quickstart](docs/quickstart.md)
-for headless setup, preferences and the one-session Claude Code trial.
+Quickstart starts the local service, opens the sample and setup boards, and
+gives you a one-use link if the browser is unavailable. Use `bin/takk status`
+to check the service and `bin/takk stop` to stop it. For headless setup or
+manual provisioning, see the [quickstart and manual checklist](docs/quickstart.md).
 
 See the [REST v1 contract](internal/api/README.md) for board setup, posting,
 response batches, and replay.
@@ -97,7 +98,9 @@ data path, registration state keys, and mod commands.
 
 - `plugin/.claude-plugin/plugin.json`: `name`.
 - `.claude-plugin/marketplace.json`: marketplace and plugin names.
-- `plugin/.mcp.json`: the server key and `command`.
+- `internal/brand/brand.go`: the literal `takk.board` hostname. Check the IANA root zone again if changing the suffix.
+- `plugin/.mcp.json`: the server key.
+- `plugin/scripts/board-cli.sh`: the Go module path used to find or install the binary.
 - `plugin/hooks/connect.ts`: the `TAKK_*` variable names, and the data
   directory name in the token search path.
 - `plugin/hooks/register.tsx`: the autostart variable and CLI command.

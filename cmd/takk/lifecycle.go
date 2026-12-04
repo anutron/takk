@@ -40,6 +40,9 @@ type serverRecord struct {
 
 func configDigest(cfg config.Config) string {
 	cfg.DataDir = ""
+	cfg.Board = config.Ownership{Namespace: cfg.Board.Namespace}
+	cfg.Kinds = nil
+	cfg.Setup = config.Setup{}
 	raw, _ := json.Marshal(cfg)
 	return fmt.Sprintf("%x", sha256.Sum256(raw))
 }

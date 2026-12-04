@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode/utf8"
 )
@@ -17,16 +18,24 @@ import (
 var identifier = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
 
 type Service struct {
-	db       *sql.DB
-	settings Settings
+	db      *sql.DB
+	current atomic.Pointer[Settings]
 }
 
 func New(db *sql.DB, settings Settings) (*Service, error) {
 	if db == nil {
 		return nil, ErrInvalid
 	}
-	if err := settings.Validate(); err != nil {
+	s := &Service{db: db}
+	if err := s.SetSettings(settings); err != nil {
 		return nil, err
+	}
+	return s, nil
+}
+
+func (s *Service) SetSettings(settings Settings) error {
+	if err := settings.Validate(); err != nil {
+		return err
 	}
 	if settings.Mode == "" {
 		settings.Mode = ProjectMode
@@ -41,7 +50,12 @@ func New(db *sql.DB, settings Settings) (*Service, error) {
 		settings.EnabledKinds = []string{"decision", "fyi", "action", "todo"}
 	}
 	settings.EnabledKinds = append([]string{}, settings.EnabledKinds...)
-	return &Service{db: db, settings: settings}, nil
+	s.current.Store(&settings)
+	return nil
+}
+
+func (s *Service) settings() *Settings {
+	return s.current.Load()
 }
 
 func (settings Settings) Validate() error {

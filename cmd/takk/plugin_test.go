@@ -58,8 +58,12 @@ func TestPluginNamesFollowBrand(t *testing.T) {
 		t.Fatal(err)
 	}
 	server, ok := mcp.Servers[brand.Name]
-	if !ok || len(mcp.Servers) != 1 || server.Command != brand.Name || len(server.Args) != 1 || server.Args[0] != "mcp" {
+	if !ok || len(mcp.Servers) != 1 || server.Command != "${CLAUDE_PLUGIN_ROOT}/scripts/board-cli.sh" || len(server.Args) != 1 || server.Args[0] != "mcp" {
 		t.Fatalf("MCP config does not launch %q mcp: %+v", brand.Name, mcp.Servers)
+	}
+	launcher, err := os.ReadFile(filepath.Join(pluginDir, "scripts/board-cli.sh"))
+	if err != nil || !bytes.Contains(launcher, []byte("module=github.com/argus-foundry/"+brand.Name+"\n")) {
+		t.Fatalf("MCP launcher does not match the brand: %v", err)
 	}
 	connect, err := os.ReadFile(filepath.Join(pluginDir, "hooks/connect.ts"))
 	if err != nil {
@@ -72,7 +76,7 @@ func TestPluginNamesFollowBrand(t *testing.T) {
 	}
 	envReads := regexp.MustCompile(`\$\.env\.get\('([A-Z_]+)'\)`)
 	want := map[string]bool{"HOME": true, "XDG_CONFIG_HOME": true}
-	for _, name := range []string{"TOKEN", "TOKEN_FILE", "PORT", "DATA_DIR", "AUTOSTART"} {
+	for _, name := range []string{"TOKEN", "TOKEN_FILE", "PORT", "DATA_DIR", "CONFIG", "AUTOSTART"} {
 		want[prefix+name] = true
 	}
 	for _, source := range [][]byte{connect, register} {
@@ -87,7 +91,7 @@ func TestPluginNamesFollowBrand(t *testing.T) {
 	if len(want) != 0 {
 		t.Errorf("missing environment lookups: %v", want)
 	}
-	if !bytes.Contains(connect, []byte("/"+brand.Name+"/tokens/")) ||
+	if !bytes.Contains(connect, []byte("${root}/"+brand.Name)) ||
 		!bytes.Contains(register, []byte("['"+brand.Name+"', 'serve']")) ||
 		!bytes.Contains(register, []byte("Run "+brand.Name+" init")) {
 		t.Fatal("the plugin's paths or commands do not match the brand")
@@ -109,7 +113,7 @@ func TestPluginNamesFollowBrand(t *testing.T) {
 
 // Skills and the mod's agent-facing text stay brand-free.
 func TestPluginSkillsAreBrandFree(t *testing.T) {
-	for _, path := range []string{"skills/board-usage/SKILL.md", "skills/board-turn-check/SKILL.md", "hooks/wake.ts"} {
+	for _, path := range []string{"skills/board-usage/SKILL.md", "skills/board-turn-check/SKILL.md", "skills/quickstart/SKILL.md", "hooks/wake.ts"} {
 		raw, err := os.ReadFile(filepath.Join(pluginDir, path))
 		if err != nil {
 			t.Fatal(err)

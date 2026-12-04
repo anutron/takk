@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/argus-foundry/takk/internal/board"
+	"github.com/argus-foundry/takk/internal/brand"
 	"github.com/argus-foundry/takk/internal/store"
 )
 
@@ -225,21 +226,26 @@ func TestHostedDecideTicketRequiresSameHTTPSOrigin(t *testing.T) {
 	type ticket struct {
 		Ticket string `json:"ticket"`
 	}
-	tk := decode[ticket](t, f.call(t, "POST", "/api/v1/human-tickets", 201,
-		map[string]any{"board_ids": []int64{1}}, bearer(f.human)).Body)
 	for _, tc := range []struct {
 		target, origin string
 		status         int
+		secure         bool
 	}{
-		{"http://boards.example/api/v1/human-sessions", "http://boards.example", 403},
-		{"https://boards.example/api/v1/human-sessions", "https://elsewhere.example", 403},
-		{"https://boards.example/api/v1/human-sessions", "https://boards.example", 201},
+		{"http://boards.example", "http://boards.example", 403, false},
+		{"https://boards.example", "https://elsewhere.example", 403, false},
+		{"https://boards.example", "https://boards.example", 201, true},
+		{"http://" + brand.DomainHost, "https://" + brand.DomainHost, 201, true},
+		{"http://" + brand.DomainHost, "http://" + brand.DomainHost, 403, false},
+		{"http://" + brand.LocalHost() + ":7337", "http://" + brand.LocalHost() + ":7337", 201, false},
+		{"http://127.0.0.1:7337", "http://127.0.0.1:7337", 201, false},
 	} {
+		tk := decode[ticket](t, f.call(t, "POST", "/api/v1/human-tickets", 201,
+			map[string]any{"board_ids": []int64{1}}, bearer(f.human)).Body)
 		payload, err := json.Marshal(tk)
 		if err != nil {
 			t.Fatal(err)
 		}
-		req := httptest.NewRequest("POST", tc.target, bytes.NewReader(payload))
+		req := httptest.NewRequest("POST", tc.target+"/api/v1/human-sessions", bytes.NewReader(payload))
 		req.Header.Set("Origin", tc.origin)
 		w := httptest.NewRecorder()
 		f.mux.ServeHTTP(w, req)
@@ -247,8 +253,8 @@ func TestHostedDecideTicketRequiresSameHTTPSOrigin(t *testing.T) {
 			t.Fatalf("exchange for %s from %s: got %d, want %d", tc.target, tc.origin, w.Code, tc.status)
 		}
 		if tc.status == 201 {
-			if cookies := w.Result().Cookies(); len(cookies) != 1 || !cookies[0].Secure {
-				t.Fatal("hosted review cookie is not marked Secure")
+			if cookies := w.Result().Cookies(); len(cookies) != 1 || cookies[0].Secure != tc.secure {
+				t.Fatalf("incorrect Secure cookie for %s", tc.target)
 			}
 		}
 	}

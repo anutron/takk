@@ -498,7 +498,7 @@
     const count=el('p','count'),state=el('span','state',r.changed?changeLabel:started?'Started':attention(r)?'Needs another look':r.status||((d.choice||d.action)?'Queued':i.deferred_at&&!i.read?'Unread':'Open'));state.dataset.s=state.textContent;
     count.append(el('span','kind',`${KIND_LABEL[i.kind]||'Decision'} #${i.id}`),state);if(i.deferred_at)count.append(el('span','pill later','Deferred'));
     const tools=el('span','card-tools'),defer=button(i.deferred_at?'Restore':'Defer',()=>deferItem(r),'btn ghost');defer.dataset.tip=i.deferred_at?'Bring this item back into the open list':'Park this item. It stays on the board, hidden until you show deferred.';defer.dataset.keys='E';defer.dataset.act='defer';defer.disabled=busy||expired||!session?.can_respond||!!d.sent;tools.append(defer);
-    if(!done){const t=button('',()=>{panelPinned=true;openPanel(key(r.role,i.id));},'annotation-trigger');t.append('Annotations ',el('span',`count-badge${anns(r).length?'':' zero'}`,String(anns(r).length)));t.dataset.n=String(anns(r).length);t.dataset.tip='Select text in this item to comment on it or suggest a deletion';t.dataset.keys='A';t.dataset.act='annotate';tools.append(t);}
+    if(!done&&!i.setup){const t=button('',()=>{panelPinned=true;openPanel(key(r.role,i.id));},'annotation-trigger');t.append('Annotations ',el('span',`count-badge${anns(r).length?'':' zero'}`,String(anns(r).length)));t.dataset.n=String(anns(r).length);t.dataset.tip='Select text in this item to comment on it or suggest a deletion';t.dataset.keys='A';t.dataset.act='annotate';tools.append(t);}
     if(i.kind==='fyi'&&!i.read&&session?.can_respond){
       const read=button('Mark read',()=>setAttention(r,{read:true}),'btn ghost');
       read.disabled=busy||expired||!!d.sent;tools.append(read);
@@ -511,7 +511,8 @@
       if(meta.children.length)card.append(meta);
       if(i.command){
         const cmd=el('div','command'),pre=el('pre');pre.textContent=i.command;pre.tabIndex=0;pre.setAttribute('aria-label','Step to run (not executed by this page)');
-        const copy=button('Copy',async()=>{try{await navigator.clipboard.writeText(i.command);copy.textContent='Copied';setTimeout(()=>{copy.textContent='Copy';},1500);}catch{$('copy-fallback').hidden=false;$('copy-fallback').value=i.command;$('copy-fallback').select();}});copy.setAttribute('aria-label',`Copy step for ${KIND_LABEL[i.kind]} #${i.id}`);
+        const copyLabel=i.setup&&i.subject.startsWith('Open Claude')?'Copy example prompt':`Copy step for ${KIND_LABEL[i.kind]} #${i.id}`;
+        const copy=button('Copy',async()=>{try{await navigator.clipboard.writeText(i.command);copy.textContent='Copied';setTimeout(()=>{copy.textContent='Copy';},1500);}catch{$('copy-fallback').hidden=false;$('copy-fallback').value=i.command;$('copy-fallback').select();}});copy.setAttribute('aria-label',copyLabel);
         copy.dataset.tip='Copy this step';copy.dataset.keys='C';
         cmd.append(el('p','subtle',i.kind==='action'?'Step':'Command'),pre,copy);card.append(cmd);
       }
@@ -539,7 +540,8 @@
     };
     if(i.kind==='decision'&&i.structured){
       const options=el('fieldset','options');options.setAttribute('aria-label',i.subject);
-      for(const [n,o] of [...i.structured.options,{id:'other',label:'Something else'}].entries()){
+      const choices=i.setup?i.structured.options:[...i.structured.options,{id:'other',label:'Something else'}];
+      for(const [n,o] of choices.entries()){
         const label=el('div',`opt${o.id==='other'?' other':''}${o.id===i.structured.recommended?' recommended':''}`),input=el('input');
         label.dataset.choice=String(n+1);
         label.onclick=e=>{
@@ -555,7 +557,7 @@
         const ob=el('div','opt-body'),head=el('div','opt-head');head.append(o.id==='other'?el('span','opt-label',o.label):selectable(r,`options.${o.id}.label`,fmt('span','opt-label',o.label,true)));ob.append(head);
         if(o.summary)ob.append(selectable(r,`options.${o.id}.summary`,fmt('div','',o.summary,true)));for(const [k,v]of [['Upside',o.upside],['Downside',o.downside]])if(v){const trade=el('div','trade');trade.append(el('span',k==='Upside'?'k up':'k down',k),selectable(r,`options.${o.id}.${k.toLowerCase()}`,fmt('span','',v,true)));ob.append(trade);}
 
-        if(o.id===i.structured.recommended&&i.structured.reason){const why=el('div','why');why.append(el('span','',`Why the ${'agent'} recommends it: `),selectable(r,'reason',fmt('span','',i.structured.reason,true)));ob.append(why);}
+        if(o.id===i.structured.recommended&&i.structured.reason){const why=el('div','why');if(!i.setup)why.append(el('span','','Why the agent recommends it: '));why.append(selectable(r,'reason',fmt('span','',i.structured.reason,true)));ob.append(why);}
         const k=el('span','kbd opt-key',String(n+1));k.setAttribute('aria-hidden','true');k.dataset.tip=`Press ${n+1} to pick this option`;
         const side=el('span','opt-side');if(o.id===i.structured.recommended)side.append(el('span','pill rec-pill','Recommended'));side.append(k);label.append(input,ob,side);options.append(label);
       }
@@ -574,7 +576,9 @@
       if(i.kind==='decision'&&!i.structured&&d.action!=='comment')d.choice=d.note.trim()?'other':'';
       changed();
     };
-    note.append(label,text);card.append(note);
+    const asksDetails=i.setup&&i.structured?.options.some(o=>o.id==='named'||o.id==='choose');
+    if(asksDetails)label.textContent='Preference details';
+    note.append(label,text);if(!i.setup||asksDetails||i.kind==='fyi')card.append(note);
     const queueNote=done?button('Queue note',()=>{d.action=noteAction();changed();if(foldable(r))settle(r);}):null;
     if(queueNote){queueNote.hidden=!!d.action||!d.note.trim();queueNote.disabled=locked;card.append(queueNote);}
     const hint=el('p','hint','Add a note to send this response (up to 4 KiB).');hint.hidden=!L.noteError(i,d);hint.setAttribute('role','alert');card.append(hint);
@@ -655,7 +659,7 @@
     if(screen==='review')renderReview(main);
     else {
       const row=rowFor(selected),lede=el('section','lede');main.append(lede);
-      if(!row){lede.append(el('h1','','No visible boards'),el('p','intro','Boards with open items will appear here.'));if(queued().length)lede.append(button('Review queued responses',()=>{screen='review';render();}));}
+      if(!row){lede.append(el('h1','','No visible boards'),el('p','intro','Ask an agent to post an item, or run quickstart to see a sample board.'));if(queued().length)lede.append(button('Review queued responses',()=>{screen='review';render();}));}
       else {
         lede.append(el('h1','',boardName(row)),el('p','subtle','Pick responses to queue. Anything you leave alone stays open.'));
         const stat=previousHero?.dataset.board===String(selected)?previousHero:el('div','hero-stat');
@@ -682,7 +686,7 @@
   }
   function renderResponses(main,row,bar,visible){
     const parked=deferredCount();const visibility=button(`${showDeferred?'Hide':'Show'} deferred (${parked})`,toggleDeferred,'btn ghost');visibility.setAttribute('aria-pressed',String(showDeferred));visibility.dataset.tip='Deferred items are parked, not answered';visibility.dataset.keys='D';visibility.dataset.act='deferred';bar.append(visibility);
-    const recommendations=visible.filter(r=>!r.closed&&!r.changed&&!r.draft.choice&&r.item.structured?.recommended&&!r.draft.sent);
+    const recommendations=visible.filter(r=>!r.item.setup&&!r.closed&&!r.changed&&!r.draft.choice&&r.item.structured?.recommended&&!r.draft.sent);
     if(tab==='decision'&&session?.can_respond&&recommendations.length){const b=button('Take the recommendations',()=>{clearNotice();for(const r of recommendations){r.draft.choice=r.item.structured.recommended;forgetEdit(r);}persist();render();});b.disabled=busy;b.dataset.tip='Queue the agent’s recommended option on every unanswered decision here';b.dataset.keys='⇧ R';b.dataset.act='take-all';bar.append(b);}
     if(row.closed||showHistory){
       const history=button(showHistory?'Hide history':'Show history',()=>{showHistory=!showHistory;render();},'btn ghost');
@@ -832,6 +836,10 @@
     }
     if(!rowFor(selected)||next.unavailable.includes(selected))selectBoard(firstBoard()?.board_id||0);
     if(!tabsFor(rowFor(selected)).includes(tab))tab='decision';
+    const selectedRow=rowFor(selected);
+    if(selectedRow?.mode==='onboarding'&&!showHistory&&!showDeferred&&!countOf(selectedRow,tab)){
+      tab=tabsFor(selectedRow).find(kind=>countOf(selectedRow,kind))||tab;
+    }
     persist();
     if(paint){
       if(live)preserveView(()=>render(changed));else render();
@@ -900,7 +908,7 @@
             if(savedItem.revision>=r.item.revision)r.item=T.item(savedItem,r.item.definition);
             r.draft=draft();forgetEdit(r);r.recovery=false;delete r.elsewhere;r.status=p.action==='start'?'':p.action==='comment'?'Comment sent · still open':p.action==='dropped'?'Dropped':p.action==='done'?'Done':'Accepted';r.closed=!staysOpen;
           }else{
-            failed=true;failureCount++;r.attention=true;r.status=result?.outcome==='invalid'?'Could not save this response. Check it and try again.':result?.outcome||'Result unconfirmed. Retry to confirm.';
+            failed=true;failureCount++;r.attention=true;r.status=result?.outcome==='invalid'?(r.item.setup&&result.error?result.error:'Could not save this response. Check it and try again.'):result?.outcome||'Result unconfirmed. Retry to confirm.';
             if(result&&['conflict','invalid','not_found','closed','forbidden'].includes(result.outcome)){
               const note=r.draft.note,stale=anns(r).length?{revision:r.item.revision,note,annotations:anns(r)}:undefined;r.draft={...r.draft,sent:undefined,action_id:undefined};
               if(result.outcome==='conflict'&&result.item){r.item=T.item(result.item,r.item.definition);r.draft={...draft(),note,...(stale?{stale}:{})};forgetEdit(r);r.attention=true;r.status='Item changed. Your note is kept; choose your response again.';}

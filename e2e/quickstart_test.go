@@ -91,7 +91,7 @@ esac
 				check(t, err)
 				fragment, err := url.ParseQuery(link.Fragment)
 				check(t, err)
-				if link.Path != "/decide" || link.Host != address.String() || len(fragment.Get("ticket")) != 43 {
+				if link.Path != "/decide" || link.Host != net.JoinHostPort(brand.LocalHost(), fmt.Sprint(address.Port)) || len(fragment.Get("ticket")) != 43 {
 					t.Fatal("invalid review link")
 				}
 				return link, fragment.Get("ticket")
@@ -100,7 +100,7 @@ esac
 		t.Fatal("review URL missing")
 		return nil, ""
 	}
-	first := run("./quickstart.sh", "--yes", "--no-browser", dataFlag)
+	first := run("./quickstart.sh", "--no-browser", dataFlag)
 	link, ticket := openLink(first)
 	t.Logf("Quickstart transcript\n%s", strings.ReplaceAll(first, ticket, "[one-use ticket redacted]"))
 	if _, err := os.Stat(marker); !os.IsNotExist(err) {
@@ -114,7 +114,16 @@ esac
 	if !session.CanRespond {
 		t.Fatal("quickstart reviewer cannot respond")
 	}
-	demoPath := "/api/v1/boards/" + link.Query().Get("board")
+	roster := decode[struct{ Boards []board.Board }](t, f.rest(t, browser, "GET", "/api/v1/boards", "", "", 200, nil))
+	demoPath := ""
+	for _, b := range roster.Boards {
+		if b.Mode == "demo" {
+			demoPath = fmt.Sprintf("/api/v1/boards/%d", b.ID)
+		}
+	}
+	if demoPath == "" {
+		t.Fatal("demo board missing from review session")
+	}
 	items := func() []board.Item {
 		return decode[struct{ Items []board.Item }](t, f.rest(t, browser, "GET", demoPath+"/items", "", "", 200, nil)).Items
 	}
@@ -184,7 +193,8 @@ esac
 	}
 	run(f.binary, "demo", "--reset", dataFlag)
 	f.rest(t, browser, "GET", demoPath+"/items", "", "", 403, nil)
-	f.rest(t, browser, "POST", "/api/v1/human-sessions", "", "", 403, args{"ticket": fresh})
+	f.rest(t, browser, "POST", "/api/v1/human-sessions", "", "", 201, args{"ticket": fresh})
+	f.rest(t, browser, "GET", demoPath+"/items", "", "", 403, nil)
 	projectOutput := run(f.binary, "quickstart", "--yes", "--no-browser", "--no-demo", dataFlag)
 	projectLink, projectTicket := openLink(projectOutput)
 	if projectLink.Query().Get("board") == link.Query().Get("board") {

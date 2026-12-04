@@ -71,7 +71,10 @@ func reviewOrigin(r *http.Request) string {
 	if name, _, err := net.SplitHostPort(host); err == nil {
 		host = name
 	}
-	if host != "127.0.0.1" && host != "localhost" {
+	if host == brand.DomainHost {
+		return "https://" + r.Host
+	}
+	if host != "127.0.0.1" && host != "localhost" && host != brand.LocalHost() {
 		return ""
 	}
 	return "http://" + r.Host
@@ -102,7 +105,7 @@ func (s server) exchangeTicket(w http.ResponseWriter, r *http.Request) {
 	http.SetCookie(w, &http.Cookie{
 		Name: sessionCookie, Value: secret, Path: prefix + "/", Expires: session.ExpiresAt,
 		MaxAge:   max(1, int(time.Until(session.ExpiresAt).Seconds())),
-		SameSite: http.SameSiteStrictMode, HttpOnly: true, Secure: r.TLS != nil,
+		SameSite: http.SameSiteStrictMode, HttpOnly: true, Secure: strings.HasPrefix(reviewOrigin(r), "https://"),
 	})
 	reply(w, http.StatusCreated, session, nil)
 }

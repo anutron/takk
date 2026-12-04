@@ -1,7 +1,7 @@
 {
   "mcpServers": {
     "takk": {
-      "command": "takk",
+      "command": "${CLAUDE_PLUGIN_ROOT}/scripts/board-cli.sh",
       "args": ["mcp"]
     }
   }
