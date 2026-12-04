@@ -29,7 +29,7 @@ func scanBoard(row interface{ Scan(...any) error }) (boardRecord, error) {
 
 // Scope checks go through the same SQL predicate for collection and direct
 // reads. A denied membership can override a derived project/session membership.
-const boardAccess = ` AND b.namespace=? AND (?=0 OR b.id=?) AND
+const boardAccess = ` AND b.mode<>'removed-demo' AND b.namespace=? AND (?=0 OR b.id=?) AND
 	(?='' OR b.id IN (SELECT value FROM json_each(NULLIF(?,'')))) AND (
 	?='administrator' OR COALESCE(
 		(SELECT allowed FROM members WHERE board_id=b.id AND principal_id=?),

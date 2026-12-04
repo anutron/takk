@@ -34,14 +34,14 @@ func main() {
 	}
 
 	switch args[0] {
-	case "serve", "token", "decide", "mcp", "init":
+	case "serve", "token", "decide", "mcp", "init", "quickstart", "status", "stop", "demo":
 		if err := run(args); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
 		return
 	}
-	fmt.Fprintf(os.Stderr, "usage: %s [serve | init | token | decide | mcp | --help | --version]\n", brand.Name)
+	fmt.Fprintf(os.Stderr, "Run %s --help for usage.\n", brand.Name)
 	os.Exit(2)
 }
 
@@ -51,6 +51,14 @@ func run(args []string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	switch args[0] {
+	case "quickstart":
+		return quickstartCommand(ctx, args[1:], os.Stdin, os.Stdout, os.Stderr)
+	case "status", "stop":
+		return lifecycleCommand(ctx, args[0], args[1:], os.Stdout, os.Stderr)
+	case "demo":
+		return demoCommand(ctx, args[1:], os.Stdout, os.Stderr)
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -61,18 +69,11 @@ func run(args []string) error {
 	case "mcp":
 		return runMCP(ctx, cfg)
 	}
-	if err := os.MkdirAll(cfg.DataDir, 0700); err != nil {
-		return err
-	}
-	db, err := store.Open(ctx, cfg.DatabasePath())
+	service, closeDB, err := openBoardService(ctx, cfg)
 	if err != nil {
 		return err
 	}
-	defer db.Close()
-	service, err := board.New(db, cfg.Settings())
-	if err != nil {
-		return err
-	}
+	defer closeDB()
 	if args[0] == "serve" {
 		return runServer(ctx, cfg, service)
 	}
@@ -86,8 +87,28 @@ func run(args []string) error {
 	return tokenCommand(ctx, service, args[1:], os.Stdout, os.Stderr)
 }
 
+func openBoardService(ctx context.Context, cfg config.Config) (*board.Service, func() error, error) {
+	if err := os.MkdirAll(cfg.DataDir, 0700); err != nil {
+		return nil, nil, err
+	}
+	db, err := store.Open(ctx, cfg.DatabasePath())
+	if err != nil {
+		return nil, nil, err
+	}
+	service, err := board.New(db, cfg.Settings())
+	if err != nil {
+		db.Close()
+		return nil, nil, err
+	}
+	return service, db.Close, nil
+}
+
 func printHelp() {
-	fmt.Printf("Usage: %s [serve | init | token | decide | mcp | --help | --version]\n\n", brand.Name)
+	fmt.Printf("Usage: %s <command> [options]\n\n", brand.Name)
+	fmt.Println("  quickstart  Set up and open the local board")
+	fmt.Println("  status      Show local server status")
+	fmt.Println("  stop        Stop the local server")
+	fmt.Println("  demo        Remove the quickstart example board with --reset")
 	fmt.Println("  serve     Run the board service")
 	fmt.Println("  init      Register an agent for this project and write its credential file")
 	fmt.Println("  token     Manage local credentials with create, list or revoke")
