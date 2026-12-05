@@ -12,6 +12,10 @@ import (
 	"github.com/argus-foundry/takk/internal/server"
 )
 
+// ErrInvalid marks invalid input. Wrap host settings validation errors with it
+// to return HTTP 400 with the error message.
+var ErrInvalid = board.ErrInvalid
+
 // Version defaults to the module version, or "dev" for a local build. Set
 // github.com/argus-foundry/takk/embed.Version with the linker's -X flag to
 // override it at build time.
@@ -58,7 +62,28 @@ type (
 	OwnershipMode    = board.OwnershipMode
 	BootstrapOptions = board.BootstrapOptions
 	BootstrapResult  = board.BootstrapResult
+
+	// SettingField describes one field on the Settings page. Type is
+	// "text", "boolean", "integer", "list" or "choice"; choices use Options.
+	SettingField  = config.SettingField
+	SettingOption = config.SettingOption
+	// HostSettings adds host-owned fields to the Settings page. Every field
+	// key must start with HostSettingPrefix.
+	HostSettings     = server.HostSettings
+	HostSettingsView = server.HostSettingsView
 )
+
+// HostSettingPrefix starts every host-owned setting key.
+const HostSettingPrefix = server.HostKeyPrefix
+
+// SettingsPage enables the board's own Settings page on the embedded handler.
+type SettingsPage struct {
+	// Owner is the human principal who can view and change settings,
+	// normally the HumanID passed to Bootstrap.
+	Owner string
+	// Host optionally adds host-owned fields after the board's fields.
+	Host HostSettings
+}
 
 const (
 	ProjectMode = board.ProjectMode
@@ -82,6 +107,12 @@ type Options struct {
 	// Theme is the initial web theme when the data directory has no saved
 	// preference. An empty or unknown value defaults to Prism.
 	Theme string
+	// SettingsPage mounts /settings, its assets and the settings API, and
+	// links Settings from Decide. The board stores theme and board defaults
+	// in config.toml in DataDir. Saved board defaults replace the
+	// corresponding Settings values on every start. Nil leaves Settings
+	// unmounted.
+	SettingsPage *SettingsPage
 }
 
 // New opens the data directory and constructs the HTTP handler. Its context
@@ -98,5 +129,13 @@ func New(ctx context.Context, options Options) (*Server, error) {
 		settings.HumanSessionBoardLimit = options.HumanSessionBoardLimit
 	}
 	theme := config.ThemePreference{Path: filepath.Join(options.DataDir, "config.toml"), Default: options.Theme}
-	return server.New(ctx, options.DataDir, settings, options.RedirectRoot, Version, options.Logger, theme)
+	instance, err := server.New(ctx, options.DataDir, settings, options.RedirectRoot, Version, options.Logger, theme)
+	if err != nil || options.SettingsPage == nil {
+		return instance, err
+	}
+	if err := server.MountSettings(instance, options.SettingsPage.Owner, settings, options.SettingsPage.Host); err != nil {
+		_ = instance.Close()
+		return nil, err
+	}
+	return instance, nil
 }
