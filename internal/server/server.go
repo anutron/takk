@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime/debug"
+	"strings"
 	"sync"
 
 	"github.com/argus-foundry/takk/internal/api"
@@ -31,6 +32,9 @@ type Server struct {
 
 	mu     sync.Mutex
 	tokens map[string]string
+	// keepDisplayName makes Bootstrap keep a display name saved from the
+	// embedded Settings page.
+	keepDisplayName bool
 }
 
 func New(ctx context.Context, dataDir string, settings board.Settings, redirectRoot bool, version string, logger *slog.Logger, appearance config.ThemePreference) (*Server, error) {
@@ -134,11 +138,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // Bootstrap registers the human and returns an unrestricted administrator
 // token. Supply the saved token on restart. Calls on the same instance can
 // omit the token after the first successful bootstrap for that administrator.
+// With the embedded Settings page enabled, a display name saved there
+// replaces input.HumanName.
 func (s *Server) Bootstrap(ctx context.Context, input board.BootstrapOptions) (board.BootstrapResult, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if input.AdministratorToken == "" {
 		input.AdministratorToken = s.tokens[input.AdministratorID]
+	}
+	if s.keepDisplayName {
+		saved, err := config.SavedDisplayName(s.theme.Path)
+		if err != nil {
+			return board.BootstrapResult{}, err
+		}
+		if strings.TrimSpace(saved) != "" {
+			input.HumanName = saved
+		}
 	}
 	result, err := s.service.Bootstrap(ctx, input)
 	if err == nil {

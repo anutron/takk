@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"database/sql"
+	"errors"
+	"fmt"
 	"time"
 )
 
@@ -66,4 +68,27 @@ func (s *Service) Bootstrap(ctx context.Context, input BootstrapOptions) (Bootst
 		}
 		return BootstrapResult{AdministratorID: admin.ID, AdministratorToken: secret, HumanID: human.ID}, nil
 	})
+}
+
+// DisplayName returns a principal's display name, or ErrNotFound.
+func (s *Service) DisplayName(ctx context.Context, principalID string) (string, error) {
+	var name string
+	err := s.db.QueryRowContext(ctx, "SELECT display_name FROM principals WHERE id=?", principalID).Scan(&name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	return name, err
+}
+
+// ValidDisplayName reports whether name can be a human display name.
+func ValidDisplayName(name string) bool { return validText(name, 256, true) }
+
+// SetDisplayName updates a principal's display name. A principal that is not
+// registered yet is left unchanged.
+func (s *Service) SetDisplayName(ctx context.Context, principalID, name string) error {
+	if !ValidDisplayName(name) {
+		return fmt.Errorf("%w: display name must be 1 to 256 bytes", ErrInvalid)
+	}
+	_, err := s.db.ExecContext(ctx, "UPDATE principals SET display_name=? WHERE id=?", name, principalID)
+	return err
 }
