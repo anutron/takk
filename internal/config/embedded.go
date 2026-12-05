@@ -69,3 +69,18 @@ func EmbeddedSettings(cfg Config, host board.Settings) board.Settings {
 	settings.HumanSessionBoardLimit = host.HumanSessionBoardLimit
 	return settings
 }
+
+// DisplayNameKey stores the owner's display name saved from embedded Settings.
+const DisplayNameKey = "display_name"
+
+// SavedDisplayName returns the display name saved in the configuration file
+// at path, or an empty string.
+func SavedDisplayName(path string) (string, error) {
+	var saved struct {
+		DisplayName string `toml:"display_name"`
+	}
+	if _, err := toml.DecodeFile(path, &saved); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", fmt.Errorf("could not read configuration from %q", path)
+	}
+	return saved.DisplayName, nil
+}

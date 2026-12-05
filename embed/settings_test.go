@@ -172,7 +172,7 @@ func TestEmbeddedSettingsPage(t *testing.T) {
 
 	owner := h.login(t)
 	view := parityValue(owner.GetServerSettings(ctx))
-	want := []string{"theme", "board.mode", "board.name", "board.allow_override", "kinds", "event_retention", "host.port"}
+	want := []string{"theme", "display_name", "board.mode", "board.name", "board.allow_override", "kinds", "event_retention", "host.port"}
 	if keys := fieldKeys(view); !slices.Equal(keys, want) {
 		t.Fatalf("fields = %v, want %v", keys, want)
 	}
@@ -233,7 +233,7 @@ func TestEmbeddedSettingsPageWithoutHostFields(t *testing.T) {
 	h := openSettings(t, embed.Options{DataDir: t.TempDir(), SettingsPage: &embed.SettingsPage{Owner: "human"}})
 	owner := h.login(t)
 	view := parityValue(owner.GetServerSettings(ctx))
-	if keys := fieldKeys(view); slices.Contains(keys, "host.port") || len(keys) != 6 {
+	if keys := fieldKeys(view); slices.Contains(keys, "host.port") || len(keys) != 7 {
 		t.Fatalf("fields = %v", keys)
 	}
 	_, err := owner.UpdateServerSettings(ctx, changes(t, map[string]any{"host.port": 7800}))
@@ -279,5 +279,60 @@ func TestEmbeddedSettingsBehindTrustedProxy(t *testing.T) {
 	res.Body.Close()
 	if res.StatusCode != http.StatusOK {
 		t.Fatalf("Settings through proxy = %d", res.StatusCode)
+	}
+}
+
+func TestEmbeddedSettingsKeepsSavedDisplayName(t *testing.T) {
+	ctx := t.Context()
+	options := embed.Options{DataDir: t.TempDir(), SettingsPage: &embed.SettingsPage{Owner: "human"}}
+	h := openSettings(t, options)
+	owner := h.login(t)
+	name := func(view client.SettingsView) any {
+		for _, field := range view.Fields {
+			if field.Key == "display_name" {
+				return field.Value
+			}
+		}
+		return nil
+	}
+	if got := name(parityValue(owner.GetServerSettings(ctx))); got != "Reviewer" {
+		t.Fatalf("initial display name = %v", got)
+	}
+	for _, bad := range []any{"  ", strings.Repeat("x", 257), 7} {
+		_, err := owner.UpdateServerSettings(ctx, changes(t, map[string]any{"display_name": bad, "theme": "ink"}))
+		wantStatus(t, err, http.StatusBadRequest)
+	}
+	if h.server.Theme() != "prism" {
+		t.Fatal("an invalid display name saved other settings")
+	}
+	if got := name(parityValue(owner.UpdateServerSettings(ctx, changes(t, map[string]any{"display_name": "Aaron N."})))); got != "Aaron N." {
+		t.Fatalf("saved display name = %v", got)
+	}
+	session := parityValue(owner.CurrentHumanSession(ctx))
+	if session.DisplayName != "Aaron N." {
+		t.Fatalf("live display name = %q", session.DisplayName)
+	}
+
+	// The host bootstraps with its own name on every start.
+	h.http.Close()
+	if err := h.server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	reopened := openSettings(t, options)
+	session = parityValue(reopened.login(t).CurrentHumanSession(ctx))
+	if session.DisplayName != "Aaron N." {
+		t.Fatalf("display name after restart = %q", session.DisplayName)
+	}
+
+	reopened.http.Close()
+	if err := reopened.server.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Without the Settings page, the host's name applies as before.
+	options.SettingsPage = nil
+	plain := openSettings(t, options)
+	session = parityValue(plain.login(t).CurrentHumanSession(ctx))
+	if session.DisplayName != "Reviewer" {
+		t.Fatalf("display name without Settings = %q", session.DisplayName)
 	}
 }

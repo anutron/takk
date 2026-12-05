@@ -14,6 +14,10 @@ Takk releases use annotated semantic version tags, starting with `v0.1.0`, on co
 3. The release owner publishes the `v0.4.0` tag on the verified `main` commit in the canonical Go module repository, `github.com/argus-foundry/takk`. Verify resolution with `go mod download -json github.com/argus-foundry/takk@v0.4.0`.
 4. In Argus, run `make takk-bump VERSION=v0.4.0` and verify its pinned build loads Decide assets and opens or migrates its board database. Argus should use the released module without a local `replace` directive.
 
+## v0.8.1
+
+- The embedded Settings page shows the owner's display name and saves it in the board's `config.toml`. While `embed.Options.SettingsPage` is set, `Server.Bootstrap` keeps a saved name instead of applying `BootstrapOptions.HumanName`, so a host restart no longer overwrites it. Until the owner saves a name, the host's name applies as before.
+
 ## v0.8.0
 
 - Embedded hosts can mount the board's own Settings page with `embed.Options.SettingsPage`. The page stores the theme and live board defaults in the host's data directory, hides standalone-only settings and can show host-owned `host.` fields from an `embed.HostSettings` backend. See `docs/settings.md`.
