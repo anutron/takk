@@ -190,12 +190,12 @@ func (c *Client) CreateDomainHandoff(ctx context.Context) (DomainHandoff, error)
 	return call[DomainHandoff](ctx, c, http.MethodPost, "/human-sessions/domain-handoff", nil, nil)
 }
 
-// GetServerSettings reads standalone server settings using the owner's human session.
+// GetServerSettings reads standalone or embedded server settings using the owner's human session.
 func (c *Client) GetServerSettings(ctx context.Context) (SettingsView, error) {
 	return call[SettingsView](ctx, c, http.MethodGet, "/settings", nil, nil)
 }
 
-// UpdateServerSettings patches standalone server settings using the owner's human session.
+// UpdateServerSettings patches standalone or embedded server settings using the owner's human session.
 func (c *Client) UpdateServerSettings(ctx context.Context, changes SettingsChanges) (SettingsView, error) {
 	return call[SettingsView](ctx, c, http.MethodPatch, "/settings", nil, changes)
 }

@@ -234,9 +234,11 @@ function render() {
     groups.get(setting.group).append(row);
   }
   showDomainStatus();
-  restart.hidden = !view.restart_command;
+  restart.hidden = !view.restart_command && !view.restart_message;
   document.querySelector('#restart-message').textContent = view.restart_message || '';
-  document.querySelector('#restart-command').textContent = view.restart_command || '';
+  const command = document.querySelector('#restart-command');
+  command.textContent = view.restart_command || '';
+  command.hidden = !view.restart_command;
   form.hidden = false;
   setActions();
 }
